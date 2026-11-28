@@ -29,16 +29,16 @@ mcpman detects which supported clients are present, writes the server entry in e
 
 Requires Node.js 20 or newer.
 
+<p align="center">
+  <img src="./assets/quickstart-demo.svg" alt="mcpman quickstart terminal demo" width="800" />
+</p>
+
 ```bash
-npm install -g mcpman
+# Try without a global install (or install globally with npm install -g mcpman)
+npx mcpman@latest install @modelcontextprotocol/server-github
 
-# Install an MCP server into your AI clients
-mcpman install @modelcontextprotocol/server-github
-
-# See what is installed
+# Inspect installed servers, verify health, and prevent drift across clients
 mcpman list
-
-# Check health, and keep every client in line with the lockfile
 mcpman doctor
 mcpman sync --dry-run
 ```
