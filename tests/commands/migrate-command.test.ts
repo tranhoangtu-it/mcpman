@@ -66,6 +66,7 @@ vi.mock("../../src/clients/client-detector.js", () => ({
     "opencode",
     "continue",
     "zed",
+    "gemini-cli",
   ],
 }));
 

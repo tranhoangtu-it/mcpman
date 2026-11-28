@@ -42,6 +42,7 @@ const ALL_CLIENT_TYPES: ClientType[] = [
   "opencode",
   "continue",
   "zed",
+  "gemini-cli",
 ];
 
 /**

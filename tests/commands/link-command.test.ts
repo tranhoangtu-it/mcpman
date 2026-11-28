@@ -80,7 +80,7 @@ describe("detectLocalServer — Node with bin field", () => {
     makeNodeProject(dir, { useBin: true });
     const result = detectLocalServer(dir);
     expect(result.command).toBe("node");
-    expect(result.args[0]).toContain("dist/index.js");
+    expect(result.args[0]).toContain(path.join("dist", "index.js"));
   });
 
   it("resolves to absolute path for args", () => {
@@ -104,7 +104,7 @@ describe("detectLocalServer — Node with main field", () => {
     makeNodeProject(dir, { useMain: true });
     const result = detectLocalServer(dir);
     expect(result.command).toBe("node");
-    expect(result.args[0]).toContain("dist/index.js");
+    expect(result.args[0]).toContain(path.join("dist", "index.js"));
   });
 });
 

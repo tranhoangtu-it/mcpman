@@ -12,6 +12,7 @@ const installedMap: Record<string, boolean> = {
   opencode: false,
   continue: false,
   zed: false,
+  "gemini-cli": false,
 };
 
 function makeHandler(type: string, displayName: string, configPath: string) {
@@ -67,6 +68,10 @@ vi.mock("../../src/clients/zed.js", () => ({
   ZedHandler: class { constructor() { return makeHandler("zed", "Zed", "/fake/zed/settings.json"); } },
 }));
 
+vi.mock("../../src/clients/gemini-cli.js", () => ({
+  GeminiCliHandler: class { constructor() { return makeHandler("gemini-cli", "Gemini CLI", "/fake/gemini-cli/settings.json"); } },
+}));
+
 import {
   getAllClientTypes,
   getClient,
@@ -83,9 +88,9 @@ describe("client-detector", () => {
   });
 
   describe("getAllClientTypes()", () => {
-    it("returns all ten supported client types", () => {
+    it("returns all eleven supported client types", () => {
       const types = getAllClientTypes();
-      expect(types).toHaveLength(10);
+      expect(types).toHaveLength(11);
       expect(types).toContain("claude-desktop");
       expect(types).toContain("cursor");
       expect(types).toContain("vscode");
@@ -96,6 +101,7 @@ describe("client-detector", () => {
       expect(types).toContain("opencode");
       expect(types).toContain("continue");
       expect(types).toContain("zed");
+      expect(types).toContain("gemini-cli");
     });
   });
 
@@ -160,12 +166,12 @@ describe("client-detector", () => {
       expect(types).toContain("cursor");
     });
 
-    it("returns all ten when all are installed", async () => {
+    it("returns all eleven when all are installed", async () => {
       for (const key of Object.keys(installedMap)) {
         installedMap[key] = true;
       }
       const installed = await getInstalledClients();
-      expect(installed).toHaveLength(10);
+      expect(installed).toHaveLength(11);
     });
 
     it("returns only claude-code when only it is installed", async () => {

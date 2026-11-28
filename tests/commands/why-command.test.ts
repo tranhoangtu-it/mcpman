@@ -82,11 +82,11 @@ describe("getServerProvenance — found in lockfile", () => {
     expect(result!.orphaned).toBe(false);
   });
 
-  it("includes all ten client types in status list", async () => {
+  it("includes all eleven client types in status list", async () => {
     writeLock({ "my-server": baseEntry });
     const result = await getServerProvenance("my-server", lockfilePath, profilesDir);
 
-    expect(result!.clients).toHaveLength(10);
+    expect(result!.clients).toHaveLength(11);
     const types = result!.clients.map((c) => c.type);
     expect(types).toContain("claude-desktop");
     expect(types).toContain("cursor");
@@ -98,6 +98,7 @@ describe("getServerProvenance — found in lockfile", () => {
     expect(types).toContain("opencode");
     expect(types).toContain("continue");
     expect(types).toContain("zed");
+    expect(types).toContain("gemini-cli");
   });
 
   it("marks lockfile clients as registered", async () => {

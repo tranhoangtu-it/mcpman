@@ -61,6 +61,7 @@ export function getFormatAdapter(clientType: ClientType): FormatAdapter | null {
     case "opencode":
     case "continue":
     case "zed":
+    case "gemini-cli":
       return null;
   }
 }

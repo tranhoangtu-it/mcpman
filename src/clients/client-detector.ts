@@ -3,6 +3,7 @@ import { ClaudeDesktopHandler } from "./claude-desktop.js";
 import { CodexCliHandler } from "./codex-cli.js";
 import { ContinueHandler } from "./continue-client.js";
 import { CursorHandler } from "./cursor.js";
+import { GeminiCliHandler } from "./gemini-cli.js";
 import { OpenCodeHandler } from "./opencode.js";
 import { RooCodeHandler } from "./roo-code.js";
 import type { ClientHandler, ClientType } from "./types.js";
@@ -23,6 +24,7 @@ export function getAllClientTypes(): ClientType[] {
     "opencode",
     "continue",
     "zed",
+    "gemini-cli",
   ];
 }
 
@@ -49,6 +51,8 @@ export function getClient(type: ClientType): ClientHandler {
       return new ContinueHandler();
     case "zed":
       return new ZedHandler();
+    case "gemini-cli":
+      return new GeminiCliHandler();
   }
 }
 

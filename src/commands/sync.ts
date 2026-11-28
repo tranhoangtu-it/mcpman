@@ -30,6 +30,7 @@ const VALID_CLIENTS: ClientType[] = [
   "opencode",
   "continue",
   "zed",
+  "gemini-cli",
 ];
 
 export default defineCommand({
@@ -51,7 +52,7 @@ export default defineCommand({
     source: {
       type: "string",
       description:
-        "Use a specific client as source of truth (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed)",
+        "Use a specific client as source of truth (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed, gemini-cli)",
     },
     yes: {
       type: "boolean",

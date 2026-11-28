@@ -22,6 +22,7 @@ const VALID_CLIENTS: ClientType[] = [
   "opencode",
   "continue",
   "zed",
+  "gemini-cli",
 ];
 
 export default defineCommand({
