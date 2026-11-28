@@ -48,6 +48,7 @@ export function getAgentFormatAdapter(clientType: ClientType): AgentFormatAdapte
     case "opencode":
     case "continue":
     case "zed":
+    case "gemini-cli":
       return null;
   }
 }

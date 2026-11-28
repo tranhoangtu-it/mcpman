@@ -147,5 +147,9 @@ export function resolveConfigPath(client: ClientType): string {
         return path.join(home, "Library", "Application Support", "Zed", "settings.json");
       }
       return path.join(home, ".config", "zed", "settings.json");
+
+    case "gemini-cli":
+      // Gemini CLI uses ~/.gemini/settings.json
+      return path.join(home, ".gemini", "settings.json");
   }
 }

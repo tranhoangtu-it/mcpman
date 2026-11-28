@@ -8,7 +8,8 @@ export type ClientType =
   | "codex-cli"
   | "opencode"
   | "continue"
-  | "zed";
+  | "zed"
+  | "gemini-cli";
 
 export type TransportType = "stdio" | "http" | "sse";
 

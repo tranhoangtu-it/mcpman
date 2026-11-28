@@ -32,6 +32,7 @@ const VALID_CLIENTS: ClientType[] = [
   "opencode",
   "continue",
   "zed",
+  "gemini-cli",
 ];
 
 function clientLabel(type: ClientType): string {
@@ -58,7 +59,7 @@ export default defineCommand({
     from: {
       type: "string",
       description:
-        "Source client (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed)",
+        "Source client (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed, gemini-cli)",
       required: true,
     },
     to: {

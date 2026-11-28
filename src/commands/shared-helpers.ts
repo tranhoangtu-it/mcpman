@@ -21,6 +21,7 @@ export const CLIENT_DISPLAY: Record<string, string> = {
   opencode: "OpenCode",
   continue: "Continue",
   zed: "Zed",
+  "gemini-cli": "Gemini CLI",
 };
 
 // ── Table formatting ──────────────────────────────────────────────────────────

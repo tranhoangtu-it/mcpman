@@ -26,7 +26,7 @@ export default defineCommand({
     client: {
       type: "string",
       description:
-        "Register with specific client only (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed)",
+        "Register with specific client only (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed, gemini-cli)",
       alias: "c",
     },
     name: {

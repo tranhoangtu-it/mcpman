@@ -92,7 +92,8 @@ type KnownClient =
   | "codex-cli"
   | "opencode"
   | "continue"
-  | "zed";
+  | "zed"
+  | "gemini-cli";
 
 // Clients whose config is not JSON — skip JSON-based validation
 const NON_JSON_CLIENTS: ReadonlySet<string> = new Set(["codex-cli", "continue"]);
@@ -186,6 +187,7 @@ export function validateAll(lockfilePath?: string): ValidationResult[] {
     "opencode",
     "continue",
     "zed",
+    "gemini-cli",
   ];
   for (const client of clients) {
     const r = validateClientConfig(client);

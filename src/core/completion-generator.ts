@@ -99,6 +99,7 @@ export function getClientTypes(): string[] {
     "opencode",
     "continue",
     "zed",
+    "gemini-cli",
   ];
 }
 
@@ -126,7 +127,7 @@ _mcpman_completions() {
       COMPREPLY=($(compgen -W "$(mcpman completions --list-servers 2>/dev/null)" -- "$cur"))
       ;;
     --client|-c)
-      COMPREPLY=($(compgen -W "claude-desktop cursor vscode windsurf claude-code roo-code codex-cli opencode continue zed" -- "$cur"))
+      COMPREPLY=($(compgen -W "claude-desktop cursor vscode windsurf claude-code roo-code codex-cli opencode continue zed gemini-cli" -- "$cur"))
       ;;
     --runtime|-r)
       COMPREPLY=($(compgen -W "node python" -- "$cur"))
@@ -201,7 +202,7 @@ end
 
 # --client flag completions
 complete -c mcpman -l client -s c \\
-  -a "claude-desktop cursor vscode windsurf claude-code roo-code codex-cli opencode continue zed" \\
+  -a "claude-desktop cursor vscode windsurf claude-code roo-code codex-cli opencode continue zed gemini-cli" \\
   -d "Target client"
 
 # --runtime flag completions

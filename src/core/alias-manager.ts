@@ -5,6 +5,7 @@
  */
 
 import fs from "node:fs";
+import path from "node:path";
 import { getAliasesFile } from "../utils/paths.js";
 
 export type AliasStore = Record<string, string>;
@@ -23,7 +24,7 @@ function readAliases(file?: string): AliasStore {
 
 function writeAliases(store: AliasStore, file?: string): void {
   const target = file ?? getAliasesFile();
-  const dir = target.substring(0, target.lastIndexOf("/"));
+  const dir = path.dirname(target);
   if (dir && !fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }

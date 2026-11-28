@@ -58,7 +58,7 @@ mcpman install
 
 ## Features
 
-- **One install, many clients.** Writes to the config of each detected client (10 supported, see below).
+- **One install, many clients.** Writes to the config of each detected client (11 supported, see below).
 - **Multiple sources.** Install by package name, with a `smithery:` prefix, with an `mcpman:` prefix (mcpman registry), or from a remote URL.
 - **Remote servers.** HTTP and SSE transports via `install --url`, with optional `--header` values.
 - **Lockfile.** `mcpman init` creates `mcpman.lock`. `mcpman install` with no arguments restores from it, and `rollback` restores a previous snapshot.
@@ -86,6 +86,7 @@ Paths are resolved in `src/utils/paths.ts`. `<AppData>` is `~/Library/Applicatio
 | OpenCode (`opencode`) | `~/.config/opencode/opencode.json` |
 | Continue (`continue`) | `~/.continue/config.yaml` |
 | Zed (`zed`) | `~/Library/Application Support/Zed/settings.json` (macOS), `~/.config/zed/settings.json` (otherwise) |
+| Gemini CLI (`gemini-cli`) | `~/.gemini/settings.json` |
 
 The identifier in parentheses is the value accepted by `--client` and `--source`.
 

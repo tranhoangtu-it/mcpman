@@ -25,7 +25,7 @@ export default defineCommand({
     client: {
       type: "string",
       description:
-        "Target client (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed)",
+        "Target client (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed, gemini-cli)",
     },
     env: {
       type: "string",

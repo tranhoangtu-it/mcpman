@@ -7,6 +7,7 @@
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { getNotifyFile } from "../utils/paths.js";
 
 export type HookEvent = "install" | "remove" | "update" | "health-fail";
@@ -35,7 +36,7 @@ function readHooks(file?: string): NotifyHook[] {
 
 function writeHooks(hooks: NotifyHook[], file?: string): void {
   const target = file ?? getNotifyFile();
-  const dir = target.substring(0, target.lastIndexOf("/"));
+  const dir = path.dirname(target);
   if (dir && !fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }

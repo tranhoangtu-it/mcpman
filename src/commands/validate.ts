@@ -32,7 +32,7 @@ export default defineCommand({
     client: {
       type: "string",
       description:
-        "Validate a specific client config (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed)",
+        "Validate a specific client config (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed, gemini-cli)",
     },
     json: {
       type: "boolean",
