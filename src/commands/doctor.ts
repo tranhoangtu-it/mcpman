@@ -17,6 +17,28 @@ export function filterDoctorServers(
   return servers.filter((s) => s.name === target);
 }
 
+export function filterDoctorHealthResults(
+  results: HealthResult[],
+  unhealthyOnly = false,
+): HealthResult[] {
+  if (!unhealthyOnly) return results;
+  return results.filter((r) => r.status !== "healthy");
+}
+
+export function resolveDoctorPluginSummary(
+  skipPlugins: boolean,
+  unhealthyOnly = false,
+  loader: () => PluginHealthSummary = checkPluginHealth,
+): { full: PluginHealthSummary; visibleResults: PluginHealthSummary["results"] } {
+  const full: PluginHealthSummary = skipPlugins
+    ? { total: 0, healthy: 0, unhealthy: 0, results: [] }
+    : loader();
+  const visibleResults = unhealthyOnly
+    ? full.results.filter((r) => !(r.loadable && r.prefixUnique && r.resolvable))
+    : full.results;
+  return { full, visibleResults };
+}
+
 const CHECK_ICON = {
   pass: pc.green("✓"),
   fail: pc.red("✗"),
@@ -67,6 +89,16 @@ export default defineCommand({
       type: "string",
       description: "Check a single installed server by name",
     },
+    unhealthy: {
+      type: "boolean",
+      description: "Only display unhealthy server and plugin checks",
+      default: false,
+    },
+    "no-plugins": {
+      type: "boolean",
+      description: "Skip plugin health checks",
+      default: false,
+    },
     fix: {
       type: "boolean",
       description: "Show fix suggestions for detected issues",
@@ -81,6 +113,8 @@ export default defineCommand({
   async run({ args }) {
     const allServers = await getInstalledServers();
     const targetServer = args.server?.trim() || undefined;
+    const unhealthyOnly = Boolean(args.unhealthy);
+    const skipPlugins = Boolean(args["no-plugins"] ?? (args as Record<string, unknown>).noPlugins);
     const servers = filterDoctorServers(allServers, targetServer);
 
     if (servers.length === 0) {
@@ -94,9 +128,11 @@ export default defineCommand({
         process.exit(1);
       }
       if (args.json) {
-        const pluginSummary = checkPluginHealth();
-        console.log(JSON.stringify(buildDoctorJsonReport([], pluginSummary), null, 2));
-        if (pluginSummary.unhealthy > 0) process.exit(1);
+        const { full, visibleResults } = resolveDoctorPluginSummary(skipPlugins, unhealthyOnly);
+        const report = buildDoctorJsonReport([], full);
+        report.plugins = visibleResults;
+        console.log(JSON.stringify(report, null, 2));
+        if (full.unhealthy > 0) process.exit(1);
         return;
       }
       console.log(pc.bold("\n  mcpman doctor\n"));
@@ -109,30 +145,41 @@ export default defineCommand({
     // Run health checks with concurrency limit of 5
     const tasks = servers.map((s) => () => checkServerHealth(s.name, s.config));
     const results = await runParallel(tasks, 5);
-    const pluginSummary: PluginHealthSummary = targetServer
-      ? { total: 0, healthy: 0, unhealthy: 0, results: [] }
-      : checkPluginHealth();
-    const jsonReport = buildDoctorJsonReport(results, pluginSummary);
+    const { full: pluginSummary, visibleResults: visiblePlugins } = resolveDoctorPluginSummary(
+      Boolean(targetServer) || skipPlugins,
+      unhealthyOnly,
+    );
+    const fullReport = buildDoctorJsonReport(results, pluginSummary);
+    const visibleServers = filterDoctorHealthResults(results, unhealthyOnly);
 
     if (args.json) {
-      console.log(JSON.stringify(jsonReport, null, 2));
-      if (jsonReport.summary.unhealthy > 0 || pluginSummary.unhealthy > 0) {
+      const outReport: DoctorJsonReport = {
+        summary: fullReport.summary,
+        servers: visibleServers,
+        plugins: visiblePlugins,
+      };
+      console.log(JSON.stringify(outReport, null, 2));
+      if (fullReport.summary.unhealthy > 0 || pluginSummary.unhealthy > 0) {
         process.exit(1);
       }
       return;
     }
 
     console.log(pc.bold("\n  mcpman doctor\n"));
-    const passed = jsonReport.summary.healthy;
-    const failed = jsonReport.summary.unhealthy;
+    const passed = fullReport.summary.healthy;
+    const failed = fullReport.summary.unhealthy;
 
-    for (const result of results) {
-      printServerResult(result, args.fix);
+    if (visibleServers.length > 0) {
+      for (const result of visibleServers) {
+        printServerResult(result, args.fix);
+      }
+    } else if (unhealthyOnly) {
+      console.log(pc.green("  No unhealthy servers found.\n"));
     }
 
     // Plugin health checks
-    if (pluginSummary.total > 0) {
-      printPluginSection(pluginSummary);
+    if (visiblePlugins.length > 0) {
+      printPluginSection({ ...pluginSummary, results: visiblePlugins });
     }
 
     // Summary

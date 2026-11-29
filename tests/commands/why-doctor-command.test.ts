@@ -1,0 +1,113 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  buildDoctorJsonReport,
+  filterDoctorHealthResults,
+  resolveDoctorPluginSummary,
+} from "../../src/commands/doctor.js";
+import { filterWhyResultsByClient, hasOrphanedServers } from "../../src/commands/why.js";
+import type { PluginHealthSummary } from "../../src/core/plugin-health-checker.js";
+import type { WhyResult } from "../../src/core/why-service.js";
+
+describe("why and doctor command helpers", () => {
+  it("filterWhyResultsByClient and hasOrphanedServers handle client and orphan checks", () => {
+    const sample: WhyResult[] = [
+      {
+        name: "github",
+        version: "1.0.0",
+        source: "npm",
+        resolved: "https://registry.npmjs.org/...",
+        integrity: "sha512-...",
+        installedAt: "2026-11-29T00:00:00Z",
+        clients: [
+          { type: "cursor", registered: true },
+          { type: "vscode", registered: false },
+        ],
+        profiles: [],
+        envVars: [],
+        orphaned: false,
+      },
+      {
+        name: "legacy",
+        version: "unknown",
+        source: "unknown",
+        resolved: "",
+        integrity: "",
+        installedAt: "",
+        clients: [
+          { type: "cursor", registered: false },
+          { type: "claude-code", registered: true },
+        ],
+        profiles: [],
+        envVars: [],
+        orphaned: true,
+      },
+    ];
+
+    expect(filterWhyResultsByClient(sample, undefined)).toHaveLength(2);
+    expect(filterWhyResultsByClient(sample, "CURSOR").map((r) => r.name)).toEqual(["github"]);
+    expect(filterWhyResultsByClient(sample, "claude").map((r) => r.name)).toEqual(["legacy"]);
+    expect(hasOrphanedServers(sample)).toBe(true);
+    expect(hasOrphanedServers(filterWhyResultsByClient(sample, "cursor"))).toBe(false);
+  });
+
+  it("filterDoctorHealthResults and resolveDoctorPluginSummary handle --unhealthy and --no-plugins", () => {
+    const serverResults = [
+      {
+        serverName: "ok-srv",
+        status: "healthy" as const,
+        checks: [],
+        checkedAt: "2026-11-29T00:00:00Z",
+      },
+      {
+        serverName: "bad-srv",
+        status: "unhealthy" as const,
+        checks: [],
+        checkedAt: "2026-11-29T00:00:00Z",
+      },
+    ];
+
+    expect(filterDoctorHealthResults(serverResults, false)).toHaveLength(2);
+    expect(filterDoctorHealthResults(serverResults, true).map((r) => r.serverName)).toEqual([
+      "bad-srv",
+    ]);
+
+    const pluginPayload: PluginHealthSummary = {
+      total: 2,
+      healthy: 1,
+      unhealthy: 1,
+      results: [
+        {
+          packageName: "mcpman-plugin-ok",
+          loadable: true,
+          prefixUnique: true,
+          resolvable: true,
+          pluginName: "ok",
+          prefix: "ok",
+        },
+        {
+          packageName: "mcpman-plugin-broken",
+          loadable: false,
+          prefixUnique: true,
+          resolvable: false,
+          error: "module missing",
+        },
+      ],
+    };
+    const loader = vi.fn(() => pluginPayload);
+
+    const skipped = resolveDoctorPluginSummary(true, false, loader);
+    expect(loader).not.toHaveBeenCalled();
+    expect(skipped.full.total).toBe(0);
+
+    const unhealthyOnly = resolveDoctorPluginSummary(false, true, loader);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(unhealthyOnly.full.total).toBe(2);
+    expect(unhealthyOnly.visibleResults.map((p) => p.packageName)).toEqual([
+      "mcpman-plugin-broken",
+    ]);
+
+    const jsonReport = buildDoctorJsonReport(serverResults, unhealthyOnly.full);
+    expect(jsonReport.summary.unhealthy).toBe(1);
+    expect(jsonReport.summary.pluginsUnhealthy).toBe(1);
+  });
+});
