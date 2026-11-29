@@ -131,7 +131,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `group` | Manage named server groups (`add`, `rm`, `list`, `delete`, `install`, `run`, `--json`) |
 | `template` | Manage install templates (`save`, `apply`, `list`, `delete`, `--json`) |
 | `alias` | Manage command aliases (`add`, `remove`, `list`, `--json`) |
-| `team` | Manage shared MCP configurations for teams (`init`, `add`, `remove`, `sync`, `share`, `audit`, `list`) |
+| `team` | Manage shared MCP configurations for teams (`init`, `add`, `remove`, `sync`, `share`, `audit [--json]`, `list [--json]`) |
 | `skill` | Manage skills: install from a JSON spec or npm package, `list [--json]`, remove, sync rules to clients, export |
 | `agent` | Manage agent/mode definitions and sync them across supported clients (`sync`, `list [--json]`, `export`) |
 | `plugin` | Manage mcpman plugins for custom registries (`add`, `remove`, `list`, `--json`) |

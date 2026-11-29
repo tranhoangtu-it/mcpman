@@ -16,7 +16,81 @@ import {
   shareLocalToTeam,
   syncTeamToLocal,
 } from "../core/team-service.js";
-import type { TeamRole } from "../core/team-types.js";
+import type { TeamAuditEntry, TeamConfig, TeamMember, TeamRole } from "../core/team-types.js";
+
+export interface TeamAuditJson {
+  total: number;
+  showing: number;
+  entries: TeamAuditEntry[];
+}
+
+export interface TeamServerSummaryJson {
+  name: string;
+  target: string;
+  type?: "stdio" | "http" | "sse";
+}
+
+export interface TeamListJson {
+  initialized: boolean;
+  team: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  memberCount: number;
+  serverCount: number;
+  members: TeamMember[];
+  servers: TeamServerSummaryJson[];
+}
+
+/** Build structured JSON payload summarizing recent team audit log entries (newest first). */
+export function buildTeamAuditJson(
+  log: TeamAuditEntry[],
+  limit: string | number = 20,
+): TeamAuditJson {
+  const n = Math.max(
+    1,
+    (typeof limit === "number" ? Math.trunc(limit) : Number.parseInt(limit, 10)) || 20,
+  );
+  const entries = log.slice(-n).reverse();
+  return {
+    total: log.length,
+    showing: entries.length,
+    entries,
+  };
+}
+
+/** Build structured JSON summary of the shared team config without exposing server env secrets. */
+export function buildTeamListJson(config: TeamConfig | null): TeamListJson {
+  if (!config) {
+    return {
+      initialized: false,
+      team: null,
+      createdAt: null,
+      updatedAt: null,
+      memberCount: 0,
+      serverCount: 0,
+      members: [],
+      servers: [],
+    };
+  }
+  const members = [...config.members].sort((a, b) => a.name.localeCompare(b.name));
+  const servers = Object.entries(config.servers)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, entry]) => ({
+      name,
+      target: entry.url ?? entry.command ?? "",
+      ...(entry.type ? { type: entry.type } : {}),
+    }));
+  return {
+    initialized: true,
+    team: config.name,
+    createdAt: config.createdAt,
+    updatedAt: config.updatedAt,
+    memberCount: members.length,
+    serverCount: servers.length,
+    members,
+    servers,
+  };
+}
 
 // ── Sub-command: init ─────────────────────────────────────────────────────────
 
@@ -148,24 +222,32 @@ const auditCommand = defineCommand({
       description: "Number of entries to show (default: 20)",
       default: "20",
     },
+    json: {
+      type: "boolean",
+      description: "Output as JSON",
+      default: false,
+    },
   },
   run({ args }) {
     const log = getAuditLog();
-    if (!log.length) {
+    const report = buildTeamAuditJson(log, args.limit);
+    if (args.json) {
+      console.log(JSON.stringify(report, null, 2));
+      return;
+    }
+    if (!report.total) {
       console.log(pc.dim("No audit entries found."));
       return;
     }
-    const n = Math.max(1, Number.parseInt(args.limit, 10) || 20);
-    const entries = log.slice(-n).reverse();
     console.log("");
-    for (const entry of entries) {
+    for (const entry of report.entries) {
       const ts = pc.dim(new Date(entry.timestamp).toLocaleString());
       console.log(
         `  ${ts}  ${pc.cyan(entry.actor)}  ${pc.bold(entry.action)}  ${pc.yellow(entry.target)}${entry.details ? pc.dim(` (${entry.details})`) : ""}`,
       );
     }
     console.log("");
-    console.log(pc.dim(`  Showing ${entries.length} of ${log.length} entries`));
+    console.log(pc.dim(`  Showing ${report.showing} of ${report.total} entries`));
   },
 });
 
@@ -173,8 +255,19 @@ const auditCommand = defineCommand({
 
 const listCommand = defineCommand({
   meta: { name: "list", description: "Show team info, members, and servers" },
-  run() {
+  args: {
+    json: {
+      type: "boolean",
+      description: "Output as JSON",
+      default: false,
+    },
+  },
+  run({ args }) {
     const config = readTeamConfig();
+    if (args.json) {
+      console.log(JSON.stringify(buildTeamListJson(config), null, 2));
+      return;
+    }
     if (!config) {
       console.log(pc.yellow("No team config found. Run `mcpman team init <name>` first."));
       return;
