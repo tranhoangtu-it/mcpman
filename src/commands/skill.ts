@@ -20,6 +20,37 @@ import type { InstalledSkill, SkillRule, SkillSpec } from "../core/skill-types.j
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+export interface SkillListEntry {
+  name: string;
+  version: string;
+  description: string;
+  ruleCount: number;
+  serverCount: number;
+  agentCount: number;
+  installedAt: string;
+  path: string;
+}
+
+/** Build a deterministic JSON summary of installed skills for `--json` output. */
+export function buildSkillListJson(skills: InstalledSkill[]): {
+  count: number;
+  skills: SkillListEntry[];
+} {
+  const entries = [...skills]
+    .sort((a, b) => a.spec.name.localeCompare(b.spec.name))
+    .map((skill) => ({
+      name: skill.spec.name,
+      version: skill.spec.version,
+      description: skill.spec.description ?? "",
+      ruleCount: skill.spec.rules.length,
+      serverCount: skill.spec.mcp_servers?.length ?? 0,
+      agentCount: skill.spec.agents?.length ?? 0,
+      installedAt: skill.installedAt,
+      path: skill.path,
+    }));
+  return { count: entries.length, skills: entries };
+}
+
 /** Render a simple table of installed skills to stdout */
 function printSkillTable(skills: InstalledSkill[]): void {
   const nameW = Math.max(4, ...skills.map((s) => s.spec.name.length));
@@ -128,8 +159,20 @@ const installCommand = defineCommand({
 
 const listCommand = defineCommand({
   meta: { name: "list", description: "List installed skills" },
-  run() {
+  args: {
+    json: {
+      type: "boolean",
+      description: "Output as JSON",
+      default: false,
+    },
+  },
+  run({ args }) {
     const skills = listSkills();
+
+    if (args.json) {
+      console.log(JSON.stringify(buildSkillListJson(skills), null, 2));
+      return;
+    }
 
     if (skills.length === 0) {
       console.log(pc.dim("No skills installed. Use `mcpman skill install <path-or-package>`."));

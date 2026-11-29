@@ -12,6 +12,34 @@ import { clientSupportsAgents } from "../adapters/agent-format-registry.js";
 import type { ClientType } from "../clients/types.js";
 import { exportAgents, listAllInstalledAgents, syncAgentsToClient } from "../core/agent-service.js";
 import { getClientTypes } from "../core/completion-generator.js";
+import type { AgentSpec } from "../core/skill-types.js";
+
+export interface AgentListEntry {
+  name: string;
+  description: string;
+  model: AgentSpec["model"] | null;
+  tools: string[];
+  deniedTools: string[];
+  filePatterns: string[];
+}
+
+/** Build a deterministic JSON summary of installed agents for `--json` output. */
+export function buildAgentListJson(agents: AgentSpec[]): {
+  count: number;
+  agents: AgentListEntry[];
+} {
+  const entries = [...agents]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((agent) => ({
+      name: agent.name,
+      description: agent.description ?? "",
+      model: agent.model ?? null,
+      tools: agent.tools ? [...agent.tools] : [],
+      deniedTools: agent.deniedTools ? [...agent.deniedTools] : [],
+      filePatterns: agent.filePatterns ? [...agent.filePatterns] : [],
+    }));
+  return { count: entries.length, agents: entries };
+}
 
 // ── Sub-command: sync ──────────────────────────────────────────────────────
 
@@ -73,8 +101,20 @@ const syncCommand = defineCommand({
 
 const listCommand = defineCommand({
   meta: { name: "list", description: "List agents from installed skills" },
-  run() {
+  args: {
+    json: {
+      type: "boolean",
+      description: "Output as JSON",
+      default: false,
+    },
+  },
+  run({ args }) {
     const agents = listAllInstalledAgents();
+
+    if (args.json) {
+      console.log(JSON.stringify(buildAgentListJson(agents), null, 2));
+      return;
+    }
 
     if (agents.length === 0) {
       console.log(pc.dim("No agents found. Install a skill with agents defined."));
