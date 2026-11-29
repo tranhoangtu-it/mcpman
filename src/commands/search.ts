@@ -69,6 +69,17 @@ function printSmitheryResults(results: SmitherySearchResult[], query: string): v
   }
 }
 
+export interface SearchJsonPayload {
+  query: string;
+  registry: string;
+  results: Array<NpmSearchResult | SmitherySearchResult>;
+  plugins?: unknown[];
+}
+
+export function formatSearchJson(payload: SearchJsonPayload): string {
+  return JSON.stringify(payload, null, 2);
+}
+
 export default defineCommand({
   meta: {
     name: "search",
@@ -95,22 +106,48 @@ export default defineCommand({
       description: "Include plugin registries in search results",
       default: false,
     },
+    json: {
+      type: "boolean",
+      description: "Output results as JSON",
+      default: false,
+    },
   },
   async run({ args }) {
     const query = args.query as string;
     const registry = (args.registry as string).toLowerCase();
     const limit = Math.min(Math.max(1, Number.parseInt(args.limit as string, 10) || 20), 100);
+    const asJson = Boolean(args.json);
 
     if (registry !== "npm" && registry !== "smithery") {
-      console.error(pc.red(`  Unknown registry "${registry}". Use "npm" or "smithery".`));
+      const msg = `Unknown registry "${registry}". Use "npm" or "smithery".`;
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else {
+        console.error(pc.red(`  ${msg}`));
+      }
       process.exit(1);
     }
 
-    const spinner = createSpinner(`Searching ${registry} for "${query}"...`).start();
+    const spinner = asJson
+      ? null
+      : createSpinner(`Searching ${registry} for "${query}"...`).start();
 
     if (registry === "npm") {
       const results = await searchNpm(query, limit);
-      spinner.stop();
+      spinner?.stop();
+
+      if (asJson) {
+        const plugins = args.all ? await searchPlugins(query, limit) : undefined;
+        console.log(
+          formatSearchJson({
+            query,
+            registry,
+            results,
+            ...(plugins !== undefined ? { plugins } : {}),
+          }),
+        );
+        return;
+      }
 
       if (results.length === 0) {
         console.log(pc.dim(`\n  No results found for "${query}" on npm.\n`));
@@ -133,7 +170,20 @@ export default defineCommand({
 
     // Smithery
     const results = await searchSmithery(query, limit);
-    spinner.stop();
+    spinner?.stop();
+
+    if (asJson) {
+      const plugins = args.all ? await searchPlugins(query, limit) : undefined;
+      console.log(
+        formatSearchJson({
+          query,
+          registry,
+          results,
+          ...(plugins !== undefined ? { plugins } : {}),
+        }),
+      );
+      return;
+    }
 
     if (results.length === 0) {
       console.log(pc.dim(`\n  No results found for "${query}" on Smithery.\n`));

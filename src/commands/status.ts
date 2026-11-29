@@ -39,6 +39,10 @@ export function formatStatusJson(statuses: ServerStatus[]): string {
   return JSON.stringify(statuses, null, 2);
 }
 
+export function hasDeadServers(statuses: ServerStatus[]): boolean {
+  return statuses.some((s) => !s.alive);
+}
+
 // ── Command ────────────────────────────────────────────────────────────────────
 
 export default defineCommand({
@@ -51,6 +55,11 @@ export default defineCommand({
       type: "string",
       description: "Check a specific server by name",
     },
+    "exit-code": {
+      type: "boolean",
+      description: "Exit with code 1 if any server is dead",
+      default: false,
+    },
     json: {
       type: "boolean",
       description: "Output results as JSON",
@@ -59,6 +68,7 @@ export default defineCommand({
   },
   async run({ args }) {
     const asJson = Boolean(args.json);
+    const exitCode = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const label = args.server ? `Probing ${args.server}...` : "Probing all servers...";
     const spinner = asJson ? null : createSpinner(label).start();
 
@@ -79,6 +89,9 @@ export default defineCommand({
 
     if (asJson) {
       console.log(formatStatusJson(statuses));
+      if (exitCode && hasDeadServers(statuses)) {
+        process.exit(1);
+      }
       return;
     }
 
@@ -96,5 +109,9 @@ export default defineCommand({
     if (alive > 0) parts.push(pc.green(`${alive} alive`));
     if (dead > 0) parts.push(pc.red(`${dead} dead`));
     console.log(`\n  ${parts.join("  ·  ")}\n`);
+
+    if (exitCode && hasDeadServers(statuses)) {
+      process.exit(1);
+    }
   },
 });

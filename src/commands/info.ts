@@ -90,6 +90,15 @@ function printInfo(info: PackageInfo): void {
   console.log();
 }
 
+export function failInfo(message: string, asJson: boolean): never {
+  if (asJson) {
+    console.log(JSON.stringify({ error: message }, null, 2));
+  } else {
+    console.error(pc.red(`  ${message}`));
+  }
+  process.exit(1);
+}
+
 export default defineCommand({
   meta: {
     name: "info",
@@ -108,28 +117,30 @@ export default defineCommand({
     },
   },
   async run({ args }) {
-    const spinner = createSpinner(`Fetching info for ${args.server}...`).start();
+    const asJson = Boolean(args.json);
+    const spinner = asJson ? null : createSpinner(`Fetching info for ${args.server}...`).start();
 
     let info: Awaited<ReturnType<typeof getPackageInfo>> | undefined;
     try {
       info = await getPackageInfo(args.server);
     } catch (err) {
-      spinner.error({ text: "Failed to fetch package info" });
-      console.error(pc.red(String(err)));
-      process.exit(1);
+      spinner?.error({ text: "Failed to fetch package info" });
+      failInfo(String(err), asJson);
     }
 
     if (!info) {
-      spinner.error({ text: `Package not found: ${args.server}` });
-      console.log(
-        pc.dim(`\n  "${args.server}" was not found in the npm registry or your lockfile.\n`),
-      );
-      process.exit(1);
+      spinner?.error({ text: `Package not found: ${args.server}` });
+      if (!asJson) {
+        console.log(
+          pc.dim(`\n  "${args.server}" was not found in the npm registry or your lockfile.\n`),
+        );
+      }
+      failInfo(`Package not found: ${args.server}`, asJson);
     }
 
-    spinner.success({ text: `Found ${args.server}` });
+    spinner?.success({ text: `Found ${args.server}` });
 
-    if (args.json) {
+    if (asJson) {
       console.log(JSON.stringify(info, null, 2));
       return;
     }
