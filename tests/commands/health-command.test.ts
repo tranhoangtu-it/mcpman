@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { summarizeHealth } from "../../src/commands/health.js";
 import type { HealthResult, HealthStatus } from "../../src/core/health-checker.js";
 import type { InstalledServer } from "../../src/core/server-inventory.js";
 
@@ -173,5 +174,14 @@ describe("health — summary counts", () => {
     expect(healthy).toBe(2);
     expect(unhealthy).toBe(1);
     expect(unknown).toBe(1);
+
+    expect(
+      summarizeHealth([
+        makeHealthResult("a", "healthy"),
+        makeHealthResult("b", "healthy"),
+        makeHealthResult("c", "unhealthy"),
+        { serverName: "d", status: "unknown", checks: [] },
+      ]),
+    ).toEqual({ total: 4, healthy: 2, unhealthy: 1, unknown: 1 });
   });
 });

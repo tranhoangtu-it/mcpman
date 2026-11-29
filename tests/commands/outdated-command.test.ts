@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { filterOutdatedResults } from "../../src/commands/outdated.js";
 import { checkAllVersions, compareVersions } from "../../src/core/version-checker.js";
 import type { LockfileData } from "../../src/core/lockfile.js";
 
@@ -144,5 +145,30 @@ describe("checkAllVersions for outdated display", () => {
     const results = await checkAllVersions(lockfile);
 
     expect(results[0].updateType).toBe("patch");
+  });
+});
+
+describe("filterOutdatedResults helper", () => {
+  it("filters only packages with available updates when onlyOutdated=true", () => {
+    const sample = [
+      {
+        server: "a",
+        source: "npm",
+        currentVersion: "1.0.0",
+        latestVersion: "1.1.0",
+        hasUpdate: true,
+        updateType: "minor",
+      },
+      {
+        server: "b",
+        source: "npm",
+        currentVersion: "2.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: false,
+        updateType: "none",
+      },
+    ];
+    expect(filterOutdatedResults(sample, false)).toHaveLength(2);
+    expect(filterOutdatedResults(sample, true).map((r) => r.server)).toEqual(["a"]);
   });
 });

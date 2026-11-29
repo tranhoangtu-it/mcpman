@@ -55,10 +55,24 @@ function printDashboard(results: HealthResult[]): void {
   }
 }
 
+export interface HealthSummary {
+  total: number;
+  healthy: number;
+  unhealthy: number;
+  unknown: number;
+}
+
+export function summarizeHealth(results: HealthResult[]): HealthSummary {
+  return {
+    total: results.length,
+    healthy: results.filter((r) => r.status === "healthy").length,
+    unhealthy: results.filter((r) => r.status === "unhealthy").length,
+    unknown: results.filter((r) => r.status === "unknown").length,
+  };
+}
+
 function printSummaryLine(results: HealthResult[]): void {
-  const healthy = results.filter((r) => r.status === "healthy").length;
-  const unhealthy = results.filter((r) => r.status === "unhealthy").length;
-  const unknown = results.filter((r) => r.status === "unknown").length;
+  const { healthy, unhealthy, unknown } = summarizeHealth(results);
 
   const parts: string[] = [];
   if (healthy > 0) parts.push(pc.green(`${healthy} healthy`));
@@ -106,6 +120,11 @@ export default defineCommand({
       description: "Output results as JSON",
       default: false,
     },
+    "exit-code": {
+      type: "boolean",
+      description: "Exit with code 1 when any server is unhealthy (including with --json)",
+      default: false,
+    },
     concurrency: {
       type: "string",
       description: "Max parallel health checks (default: 5)",
@@ -113,8 +132,10 @@ export default defineCommand({
     },
   },
   async run({ args }) {
+    const asJson = Boolean(args.json);
+    const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const label = args.server ? `Checking ${args.server}...` : "Checking all servers...";
-    const spinner = createSpinner(label).start();
+    const spinner = asJson ? null : createSpinner(label).start();
 
     // Fetch installed servers from client configs
     let servers = await getInstalledServers();
@@ -122,13 +143,22 @@ export default defineCommand({
     if (args.server) {
       servers = servers.filter((s) => s.name === args.server);
       if (servers.length === 0) {
-        spinner.error({ text: `Server "${args.server}" not found in any client config.` });
+        const msg = `Server "${args.server}" not found in any client config.`;
+        if (asJson) {
+          console.log(JSON.stringify({ error: msg }, null, 2));
+        } else {
+          spinner?.error({ text: msg });
+        }
         process.exit(1);
       }
     }
 
     if (servers.length === 0) {
-      spinner.warn({ text: "No MCP servers installed." });
+      if (asJson) {
+        console.log("[]");
+        return;
+      }
+      spinner?.warn({ text: "No MCP servers installed." });
       console.log(pc.dim("\n  Run mcpman install <server> to get started.\n"));
       return;
     }
@@ -140,8 +170,12 @@ export default defineCommand({
     try {
       results = await runParallel(tasks, concurrency);
     } catch (err) {
-      spinner.error({ text: "Health check failed" });
-      console.error(pc.red(String(err)));
+      if (asJson) {
+        console.log(JSON.stringify({ error: String(err) }, null, 2));
+      } else {
+        spinner?.error({ text: "Health check failed" });
+        console.error(pc.red(String(err)));
+      }
       process.exit(1);
     }
 
@@ -152,10 +186,13 @@ export default defineCommand({
     });
 
     const unhealthyCount = results.filter((r) => r.status === "unhealthy").length;
-    spinner.success({ text: `Checked ${results.length} server(s)` });
+    spinner?.success({ text: `Checked ${results.length} server(s)` });
 
-    if (args.json) {
+    if (asJson) {
       console.log(JSON.stringify(results, null, 2));
+      if (exitCodeFlag && unhealthyCount > 0) {
+        process.exit(1);
+      }
       return;
     }
 

@@ -56,6 +56,10 @@ function printTable(results: UpdateInfo[]): void {
   console.log();
 }
 
+export function filterOutdatedResults(results: UpdateInfo[], onlyOutdated: boolean): UpdateInfo[] {
+  return onlyOutdated ? results.filter((r) => r.hasUpdate) : results;
+}
+
 // ── Command ───────────────────────────────────────────────────────────────────
 
 export default defineCommand({
@@ -74,35 +78,55 @@ export default defineCommand({
       description: "Show only packages that have updates available",
       default: false,
     },
+    "exit-code": {
+      type: "boolean",
+      description: "Exit with code 1 when any installed server has an update available",
+      default: false,
+    },
   },
   async run({ args }) {
+    const asJson = Boolean(args.json);
+    const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const lockfile = readLockfile();
     const entries = Object.entries(lockfile.servers);
 
     if (entries.length === 0) {
-      console.log(pc.dim("\n  No MCP servers installed. Run mcpman install <server> first.\n"));
+      if (asJson) {
+        console.log("[]");
+      } else {
+        console.log(pc.dim("\n  No MCP servers installed. Run mcpman install <server> first.\n"));
+      }
       return;
     }
 
-    const spinner = createSpinner(`Checking ${entries.length} server(s) for updates...`).start();
+    const spinner = asJson
+      ? null
+      : createSpinner(`Checking ${entries.length} server(s) for updates...`).start();
 
     let results: UpdateInfo[];
     try {
       results = await checkAllVersions(lockfile);
     } catch (err) {
-      spinner.error({ text: "Version check failed" });
-      console.error(pc.red(String(err)));
+      if (asJson) {
+        console.log(JSON.stringify({ error: String(err) }, null, 2));
+      } else {
+        spinner?.error({ text: "Version check failed" });
+        console.error(pc.red(String(err)));
+      }
       process.exit(1);
     }
 
     const outdatedCount = results.filter((r) => r.hasUpdate).length;
-    spinner.success({ text: `Checked ${results.length} server(s)` });
+    spinner?.success({ text: `Checked ${results.length} server(s)` });
 
     // Filter to outdated-only if requested
-    const display = args.outdated ? results.filter((r) => r.hasUpdate) : results;
+    const display = filterOutdatedResults(results, Boolean(args.outdated));
 
-    if (args.json) {
+    if (asJson) {
       console.log(JSON.stringify(display, null, 2));
+      if (exitCodeFlag && outdatedCount > 0) {
+        process.exit(1);
+      }
       return;
     }
 
@@ -117,5 +141,8 @@ export default defineCommand({
       );
     }
     console.log();
+    if (exitCodeFlag && outdatedCount > 0) {
+      process.exit(1);
+    }
   },
 });
