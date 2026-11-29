@@ -21,6 +21,22 @@ function printResult(r: ValidationResult): void {
   }
 }
 
+export function summarizeValidation(results: ValidationResult[]): {
+  total: number;
+  passed: number;
+  failed: number;
+  valid: boolean;
+} {
+  const passed = results.filter((r) => r.valid).length;
+  const failed = results.length - passed;
+  return {
+    total: results.length,
+    passed,
+    failed,
+    valid: failed === 0,
+  };
+}
+
 // ── Command ────────────────────────────────────────────────────────────────────
 
 export default defineCommand({
@@ -34,6 +50,11 @@ export default defineCommand({
       description:
         "Validate a specific client config (claude-desktop, cursor, vscode, windsurf, claude-code, roo-code, codex-cli, opencode, continue, zed, gemini-cli)",
     },
+    "lockfile-only": {
+      type: "boolean",
+      description: "Validate only mcpman.lock without checking AI client configs",
+      default: false,
+    },
     json: {
       type: "boolean",
       description: "Output results as JSON",
@@ -41,18 +62,36 @@ export default defineCommand({
     },
   },
   run({ args }) {
+    const asJson = Boolean(args.json);
+    const lockfileOnly = Boolean(
+      args["lockfile-only"] ?? (args as Record<string, unknown>).lockfileOnly,
+    );
+
+    if (args.client && lockfileOnly) {
+      const msg = "Cannot combine --client and --lockfile-only.";
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else {
+        console.error(pc.red(`  ${msg}`));
+      }
+      process.exit(1);
+    }
+
     let results: ValidationResult[];
 
-    if (args.client) {
+    if (lockfileOnly) {
+      results = [validateLockfile()];
+    } else if (args.client) {
       results = [validateClientConfig(args.client)];
     } else {
       results = validateAll();
     }
 
-    if (args.json) {
+    const summary = summarizeValidation(results);
+
+    if (asJson) {
       console.log(JSON.stringify(results, null, 2));
-      const anyFail = results.some((r) => !r.valid);
-      if (anyFail) process.exit(1);
+      if (!summary.valid) process.exit(1);
       return;
     }
 
@@ -65,14 +104,11 @@ export default defineCommand({
 
     console.log(pc.dim(`\n  ${"─".repeat(60)}`));
 
-    const passed = results.filter((r) => r.valid).length;
-    const failed = results.filter((r) => !r.valid).length;
-
-    if (failed === 0) {
-      console.log(`\n  ${pc.green("All files valid")} (${passed} checked)\n`);
+    if (summary.valid) {
+      console.log(`\n  ${pc.green("All files valid")} (${summary.passed} checked)\n`);
     } else {
       console.log(
-        `\n  ${pc.red(`${failed} file(s) failed`)}  ${pc.dim("·")}  ${pc.green(`${passed} passed`)}\n`,
+        `\n  ${pc.red(`${summary.failed} file(s) failed`)}  ${pc.dim("·")}  ${pc.green(`${summary.passed} passed`)}\n`,
       );
       process.exit(1);
     }
