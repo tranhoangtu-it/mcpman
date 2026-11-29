@@ -11,6 +11,15 @@ const STATUS_ICON = {
   unknown: pc.dim("○"),
 };
 
+export function filterInstalledServerList<T extends { name: string }>(
+  servers: T[],
+  query?: string,
+): T[] {
+  const needle = query?.trim().toLowerCase();
+  if (!needle) return servers;
+  return servers.filter((s) => s.name.toLowerCase().includes(needle));
+}
+
 export default defineCommand({
   meta: {
     name: "list",
@@ -21,6 +30,15 @@ export default defineCommand({
       type: "string",
       description: "Filter by client (claude, cursor, vscode, windsurf)",
     },
+    server: {
+      type: "string",
+      description: "Filter by server name substring",
+    },
+    offline: {
+      type: "boolean",
+      description: "Skip live health probes and report config inventory immediately",
+      default: false,
+    },
     json: {
       type: "boolean",
       description: "Output as JSON",
@@ -28,25 +46,34 @@ export default defineCommand({
     },
   },
   async run({ args }) {
-    const servers = await getInstalledServers(args.client);
+    const allServers = await getInstalledServers(args.client);
+    const serverFilter = typeof args.server === "string" ? args.server.trim() : "";
+    const servers = filterInstalledServerList(allServers, serverFilter);
 
     if (servers.length === 0) {
-      const filter = args.client ? ` for client "${args.client}"` : "";
+      if (args.json) {
+        json({ servers: [], total: 0 });
+        return;
+      }
+      const clientFilter = args.client ? ` for client "${args.client}"` : "";
+      const nameFilter = serverFilter ? ` matching "${serverFilter}"` : "";
       console.log(
         pc.dim(
-          `No MCP servers installed${filter}. Run ${pc.cyan("mcpman install <server>")} to get started.`,
+          `No MCP servers installed${clientFilter}${nameFilter}. Run ${pc.cyan("mcpman install <server>")} to get started.`,
         ),
       );
       return;
     }
 
-    // Run health probes in parallel (timeout 5s each — npx cold-starts can be slow)
-    const withStatus = await Promise.all(
-      servers.map(async (s) => ({
-        ...s,
-        status: await quickHealthProbe(s.config, 5000),
-      })),
-    );
+    // Run health probes in parallel unless --offline skips runtime spawning
+    const withStatus = args.offline
+      ? servers.map((s) => ({ ...s, status: "unknown" as const }))
+      : await Promise.all(
+          servers.map(async (s) => ({
+            ...s,
+            status: await quickHealthProbe(s.config, 5000),
+          })),
+        );
 
     if (args.json) {
       json({

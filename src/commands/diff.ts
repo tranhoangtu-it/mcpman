@@ -46,6 +46,15 @@ export function shouldFailDiff(diffs: ConfigDiff[], exitCodeFlag: boolean): bool
   return Boolean(exitCodeFlag) && diffs.length > 0;
 }
 
+function failDiff(message: string, asJson: boolean): never {
+  if (asJson) {
+    console.log(JSON.stringify({ error: message }, null, 2));
+  } else {
+    console.error(`${pc.red("✗")} ${message}`);
+  }
+  return process.exit(1);
+}
+
 const VALID_CLIENTS: ClientType[] = [
   "claude-desktop",
   "cursor",
@@ -90,23 +99,17 @@ export default defineCommand({
   async run({ args }) {
     const clientA = args.clientA as ClientType;
     const clientB = args.clientB as ClientType;
+    const isJson = Boolean(args.json);
     const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
 
     if (!VALID_CLIENTS.includes(clientA)) {
-      console.error(
-        `${pc.red("✗")} Unknown client "${clientA}". Valid: ${VALID_CLIENTS.join(", ")}`,
-      );
-      process.exit(1);
+      return failDiff(`Unknown client "${clientA}". Valid: ${VALID_CLIENTS.join(", ")}`, isJson);
     }
     if (!VALID_CLIENTS.includes(clientB)) {
-      console.error(
-        `${pc.red("✗")} Unknown client "${clientB}". Valid: ${VALID_CLIENTS.join(", ")}`,
-      );
-      process.exit(1);
+      return failDiff(`Unknown client "${clientB}". Valid: ${VALID_CLIENTS.join(", ")}`, isJson);
     }
     if (clientA === clientB) {
-      console.error(`${pc.red("✗")} clientA and clientB must be different.`);
-      process.exit(1);
+      return failDiff("clientA and clientB must be different.", isJson);
     }
 
     const [configA, configB] = await Promise.all([
@@ -115,12 +118,10 @@ export default defineCommand({
     ]);
 
     if (!configA) {
-      console.error(`${pc.red("✗")} Could not read config for ${CLIENT_DISPLAY[clientA]}.`);
-      process.exit(1);
+      return failDiff(`Could not read config for ${CLIENT_DISPLAY[clientA]}.`, isJson);
     }
     if (!configB) {
-      console.error(`${pc.red("✗")} Could not read config for ${CLIENT_DISPLAY[clientB]}.`);
-      process.exit(1);
+      return failDiff(`Could not read config for ${CLIENT_DISPLAY[clientB]}.`, isJson);
     }
 
     const diffs = diffClientConfigs(configA, configB);

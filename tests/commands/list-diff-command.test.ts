@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { shouldFailDiff, summarizeConfigDiff } from "../../src/commands/diff.js";
+import { filterInstalledServerList } from "../../src/commands/list.js";
+
+describe("filterInstalledServerList", () => {
+  const sample = [
+    { name: "github-mcp", clients: ["cursor"] },
+    { name: "fetch", clients: ["claude-code"] },
+    { name: "postgres-db", clients: ["zed"] },
+  ];
+
+  it("filters server entries case-insensitively by substring", () => {
+    expect(filterInstalledServerList(sample)).toHaveLength(3);
+    expect(filterInstalledServerList(sample, "  GIT ")).toEqual([sample[0]]);
+    expect(filterInstalledServerList(sample, "none")).toEqual([]);
+  });
+});
+
+describe("summarizeConfigDiff and shouldFailDiff", () => {
+  it("reports summary counts and exit-code gate accurately", () => {
+    const identical = summarizeConfigDiff("cursor", "vscode", []);
+    expect(identical.identical).toBe(true);
+    expect(shouldFailDiff(identical.diffs, true)).toBe(false);
+
+    const drifted = summarizeConfigDiff("cursor", "vscode", [
+      { server: "fetch", change: "added" },
+      { server: "legacy", change: "removed" },
+      { server: "github", change: "changed", details: "args differ" },
+    ]);
+    expect(drifted.identical).toBe(false);
+    expect(drifted.summary).toEqual({ added: 1, removed: 1, changed: 1, total: 3 });
+    expect(shouldFailDiff(drifted.diffs, false)).toBe(false);
+    expect(shouldFailDiff(drifted.diffs, true)).toBe(true);
+  });
+});
