@@ -5,6 +5,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { performance } from "node:perf_hooks";
 
 export interface BenchResult {
   runs: number;
@@ -30,7 +31,7 @@ function measureOneRun(
   timeoutMs: number,
 ): Promise<number> {
   return new Promise((resolve, reject) => {
-    const start = Date.now();
+    const start = performance.now();
     let settled = false;
     let stdoutBuf = "";
     let stdoutCursor = 0; // tracks where we left off — avoids O(n^2) re-splitting
@@ -49,7 +50,7 @@ function measureOneRun(
         /* ignore */
       }
       if (err) reject(err);
-      else resolve(Date.now() - start);
+      else resolve(Math.max(1, Math.round(performance.now() - start)));
     };
 
     const timer = setTimeout(() => {
