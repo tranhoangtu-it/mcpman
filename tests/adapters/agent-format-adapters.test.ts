@@ -14,6 +14,8 @@ import { formatAgents as claudeCodeFormatAgents } from "../../src/adapters/forma
 import { formatAgents as rooCodeFormatAgents } from "../../src/adapters/formats/roo-code-agent-format.js";
 import { formatAgents as codexFormatAgents } from "../../src/adapters/formats/codex-agent-format.js";
 import { formatAgents as geminiCliFormatAgents } from "../../src/adapters/formats/gemini-cli-agent-format.js";
+import { formatAgents as opencodeFormatAgents } from "../../src/adapters/formats/opencode-agent-format.js";
+import { formatAgents as vscodeFormatAgents } from "../../src/adapters/formats/vscode-agent-format.js";
 import type { AgentSpec } from "../../src/core/skill-types.js";
 
 // ── Shared fixtures ────────────────────────────────────────────────────────
@@ -469,6 +471,56 @@ describe("formatAgents - gemini-cli", () => {
     expect(outputs[0].content).toContain("Always check edge cases.");
     expect(outputs[1].filename).toBe(".gemini/agents/helper.md");
     expect(outputs[1].content).toContain("model: gemini-2.5-flash-lite");
+    expect(outputs[0].content.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("formatAgents - vscode", () => {
+  it("registers vscode in the agent format registry", () => {
+    expect(clientSupportsAgents("vscode")).toBe(true);
+    expect(getAgentFormatAdapter("vscode")).not.toBeNull();
+  });
+
+  it("generates .github/agents/{name}.agent.md files", () => {
+    const outputs = vscodeFormatAgents([
+      makeAgent({
+        name: "architect",
+        description: "System architect",
+        tools: ["readFile", "search"],
+        role: "Design scalable modules.",
+        instructions: "Prefer composition.",
+      }),
+    ]);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0].filename).toBe(".github/agents/architect.agent.md");
+    expect(outputs[0].content).toContain("name: architect");
+    expect(outputs[0].content).toContain("tools: [readFile, search]");
+    expect(outputs[0].content).toContain("Design scalable modules.");
+    expect(outputs[0].content).toContain("Prefer composition.");
+    expect(outputs[0].content.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("formatAgents - opencode", () => {
+  it("registers opencode in the agent format registry", () => {
+    expect(clientSupportsAgents("opencode")).toBe(true);
+    expect(getAgentFormatAdapter("opencode")).not.toBeNull();
+  });
+
+  it("maps model tiers and emits .opencode/agent/{name}.md", () => {
+    const outputs = opencodeFormatAgents([
+      makeAgent({
+        name: "auditor",
+        description: "Security auditor",
+        model: "balanced",
+        role: "Audit pull requests.",
+      }),
+    ]);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0].filename).toBe(".opencode/agent/auditor.md");
+    expect(outputs[0].content).toContain("mode: subagent");
+    expect(outputs[0].content).toContain("model: anthropic/claude-sonnet-4-5");
+    expect(outputs[0].content).toContain("Audit pull requests.");
     expect(outputs[0].content.endsWith("\n")).toBe(true);
   });
 });

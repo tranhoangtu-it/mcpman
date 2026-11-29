@@ -11,6 +11,8 @@ import { formatRules as cursorFormatRules } from "../../src/adapters/formats/cur
 import { formatRules as rooCodeFormatRules } from "../../src/adapters/formats/roo-code-format.js";
 import { formatRules as codexFormatRules } from "../../src/adapters/formats/codex-format.js";
 import { formatRules as geminiCliFormatRules } from "../../src/adapters/formats/gemini-cli-format.js";
+import { formatRules as opencodeFormatRules } from "../../src/adapters/formats/opencode-format.js";
+import { formatRules as vscodeFormatRules } from "../../src/adapters/formats/vscode-format.js";
 import { formatRules as windsurfFormatRules } from "../../src/adapters/formats/windsurf-format.js";
 import type { SkillRule } from "../../src/core/skill-types.js";
 
@@ -425,6 +427,51 @@ describe("formatRules - gemini-cli", () => {
     expect(outputs[0].content).toContain("## style");
     expect(outputs[0].content).toContain("<!-- Style guide -->");
     expect(outputs[0].content).toContain("## testing");
+    expect(outputs[0].content.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("formatRules - vscode", () => {
+  it("registers vscode in the rule format registry", () => {
+    expect(clientSupportsRules("vscode")).toBe(true);
+    expect(getFormatAdapter("vscode")).not.toBeNull();
+  });
+
+  it("formats each rule into .github/instructions/{name}.instructions.md", () => {
+    const outputs = vscodeFormatRules([
+      makeRule({
+        name: "ts-strict",
+        description: "Strict TS",
+        globs: ["**/*.ts", "**/*.tsx"],
+        content: "Avoid any.",
+      }),
+      makeRule({ name: "global-rule", alwaysApply: true, content: "Always check tests." }),
+    ]);
+    expect(outputs).toHaveLength(2);
+    expect(outputs[0].filename).toBe(".github/instructions/ts-strict.instructions.md");
+    expect(outputs[0].content).toContain('description: "Strict TS"');
+    expect(outputs[0].content).toContain('applyTo: "**/*.ts, **/*.tsx"');
+    expect(outputs[1].filename).toBe(".github/instructions/global-rule.instructions.md");
+    expect(outputs[1].content).toContain('applyTo: "**"');
+    expect(outputs[1].content.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("formatRules - opencode", () => {
+  it("registers opencode in the rule format registry", () => {
+    expect(clientSupportsRules("opencode")).toBe(true);
+    expect(getFormatAdapter("opencode")).not.toBeNull();
+  });
+
+  it("returns empty array when rules list is empty and emits AGENTS.md otherwise", () => {
+    expect(opencodeFormatRules([])).toEqual([]);
+    const outputs = opencodeFormatRules([
+      makeRule({ name: "security", description: "Security checks", content: "Validate inputs." }),
+    ]);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0].filename).toBe("AGENTS.md");
+    expect(outputs[0].content).toContain("## security");
+    expect(outputs[0].content).toContain("<!-- Security checks -->");
     expect(outputs[0].content.endsWith("\n")).toBe(true);
   });
 });
