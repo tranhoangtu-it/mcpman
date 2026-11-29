@@ -106,7 +106,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `diff` | Show config diff between two AI clients |
 | `migrate` | Migrate MCP server configs from one AI client to another |
 | `doctor` | Check MCP server health and configuration (`--fix`, `--json`) |
-| `status` | Show live process status for installed MCP servers |
+| `status` | Show live process status for installed MCP servers (`--json`) |
 | `health` | Real-time health monitoring dashboard for installed MCP servers |
 | `test` | Test MCP server connectivity and capabilities |
 | `bench` | Benchmark MCP server latency (JSON-RPC initialize) |
@@ -142,7 +142,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `replay` | Replay a previous mcpman command from history |
 | `serve` | Start mcpman as an MCP server (stdio transport) for AI agent use |
 | `dashboard` | Start the mcpman embedded web dashboard |
-| `completions` | Generate shell completion scripts (bash, zsh, fish, powershell) |
+| `completions` | Generate and install shell completion scripts (bash, zsh, fish, powershell) |
 
 ## Related
 

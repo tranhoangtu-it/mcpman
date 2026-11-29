@@ -35,6 +35,10 @@ function printTable(statuses: ServerStatus[]): void {
   }
 }
 
+export function formatStatusJson(statuses: ServerStatus[]): string {
+  return JSON.stringify(statuses, null, 2);
+}
+
 // ── Command ────────────────────────────────────────────────────────────────────
 
 export default defineCommand({
@@ -54,27 +58,32 @@ export default defineCommand({
     },
   },
   async run({ args }) {
+    const asJson = Boolean(args.json);
     const label = args.server ? `Probing ${args.server}...` : "Probing all servers...";
-    const spinner = createSpinner(label).start();
+    const spinner = asJson ? null : createSpinner(label).start();
 
     let statuses: ServerStatus[];
     try {
       statuses = await getServerStatuses(args.server);
     } catch (err) {
-      spinner.error({ text: "Status check failed" });
-      console.error(pc.red(String(err)));
+      if (spinner) {
+        spinner.error({ text: "Status check failed" });
+        console.error(pc.red(String(err)));
+      } else {
+        console.log(JSON.stringify({ error: String(err) }, null, 2));
+      }
       process.exit(1);
     }
 
-    spinner.success({ text: `Checked ${statuses.length} server(s)` });
+    spinner?.success({ text: `Checked ${statuses.length} server(s)` });
 
-    if (statuses.length === 0) {
-      console.log(pc.dim("\n  No MCP servers installed.\n"));
+    if (asJson) {
+      console.log(formatStatusJson(statuses));
       return;
     }
 
-    if (args.json) {
-      console.log(JSON.stringify(statuses, null, 2));
+    if (statuses.length === 0) {
+      console.log(pc.dim("\n  No MCP servers installed.\n"));
       return;
     }
 

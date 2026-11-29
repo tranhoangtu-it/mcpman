@@ -110,53 +110,112 @@ function printUsage(): void {
   console.log(`    ${pc.cyan("mcpman completions powershell | Out-String | Invoke-Expression")}\n`);
 }
 
-async function installCompletion(): Promise<void> {
-  const shellBin = process.env.SHELL ?? "";
-  let detectedShell = "";
+export interface ShellInstallTarget {
+  shell: "bash" | "zsh" | "fish" | "powershell";
+  rcFile: string;
+  marker: string;
+  snippet: string;
+  reloadHint: string;
+}
 
+/**
+ * Resolves the active shell and completion target file across POSIX shells and PowerShell.
+ */
+export function resolveShellInstallTarget(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  homeDir: string = os.homedir(),
+): ShellInstallTarget | null {
+  const shellBin = (env.SHELL ?? "").toLowerCase();
+  const marker = "# mcpman completions";
+
+  let detectedShell: "bash" | "zsh" | "fish" | "powershell" | "" = "";
   if (shellBin.includes("zsh")) detectedShell = "zsh";
   else if (shellBin.includes("fish")) detectedShell = "fish";
   else if (shellBin.includes("bash")) detectedShell = "bash";
+  else if (shellBin.includes("pwsh") || shellBin.includes("powershell")) {
+    detectedShell = "powershell";
+  } else if (!shellBin && (platform === "win32" || Boolean(env.PSModulePath))) {
+    detectedShell = "powershell";
+  }
 
-  if (!detectedShell) {
+  if (!detectedShell) return null;
+
+  if (detectedShell === "zsh") {
+    const rcFile = path.join(homeDir, ".zshrc");
+    return {
+      shell: "zsh",
+      rcFile,
+      marker,
+      snippet: `\n${marker}\nsource <(mcpman completions zsh)\n`,
+      reloadHint: `source ${rcFile}`,
+    };
+  }
+  if (detectedShell === "fish") {
+    const rcFile = path.join(homeDir, ".config", "fish", "completions", "mcpman.fish");
+    return {
+      shell: "fish",
+      rcFile,
+      marker,
+      snippet: generateFishCompletion(),
+      reloadHint: `source ${rcFile}`,
+    };
+  }
+  if (detectedShell === "powershell") {
+    const rcFile =
+      env.PROFILE && env.PROFILE.trim() !== ""
+        ? env.PROFILE.trim()
+        : path.join(homeDir, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1");
+    return {
+      shell: "powershell",
+      rcFile,
+      marker,
+      snippet: `\n${marker}\nmcpman completions powershell | Out-String | Invoke-Expression\n`,
+      reloadHint: `. "${rcFile}"`,
+    };
+  }
+
+  const rcFile = path.join(homeDir, ".bashrc");
+  return {
+    shell: "bash",
+    rcFile,
+    marker,
+    snippet: `\n${marker}\nsource <(mcpman completions bash)\n`,
+    reloadHint: `source ${rcFile}`,
+  };
+}
+
+async function installCompletion(): Promise<void> {
+  const target = resolveShellInstallTarget();
+
+  if (!target) {
     console.error(pc.red("  Could not detect shell from $SHELL. Run manually:"));
     console.error(pc.dim("    source <(mcpman completions bash|zsh|fish)"));
+    console.error(pc.dim("    mcpman completions powershell | Out-String | Invoke-Expression"));
     process.exit(1);
   }
 
-  const home = os.homedir();
-  let rcFile: string;
-  let script: string;
+  fs.mkdirSync(path.dirname(target.rcFile), { recursive: true });
 
-  if (detectedShell === "zsh") {
-    rcFile = path.join(home, ".zshrc");
-    script = generateZshCompletion();
-  } else if (detectedShell === "fish") {
-    const fishDir = path.join(home, ".config", "fish", "completions");
-    fs.mkdirSync(fishDir, { recursive: true });
-    rcFile = path.join(fishDir, "mcpman.fish");
-    fs.writeFileSync(rcFile, generateFishCompletion(), "utf-8");
-    console.log(pc.green(`  Installed fish completions to ${rcFile}`));
+  if (target.shell === "fish") {
+    fs.writeFileSync(target.rcFile, target.snippet, "utf-8");
+    console.log(pc.green(`  Installed fish completions to ${target.rcFile}`));
     return;
-  } else {
-    rcFile = path.join(home, ".bashrc");
-    script = generateBashCompletion();
   }
 
-  const marker = "# mcpman completions";
   let existing = "";
   try {
-    existing = fs.readFileSync(rcFile, "utf-8");
+    existing = fs.readFileSync(target.rcFile, "utf-8");
   } catch {
     // File may not exist yet — will create
   }
 
-  if (existing.includes(marker)) {
-    console.log(pc.yellow(`  Completions already installed in ${rcFile}. Skipping.`));
+  if (existing.includes(target.marker)) {
+    console.log(pc.yellow(`  Completions already installed in ${target.rcFile}. Skipping.`));
     return;
   }
 
-  fs.appendFileSync(rcFile, `\n${marker}\nsource <(mcpman completions ${detectedShell})\n`);
-  console.log(pc.green(`  Installed ${detectedShell} completions in ${rcFile}`));
-  console.log(pc.dim(`  Restart your shell or run: source ${rcFile}`));
+  fs.appendFileSync(target.rcFile, target.snippet, "utf-8");
+  console.log(pc.green(`  Installed ${target.shell} completions in ${target.rcFile}`));
+  console.log(pc.dim(`  Restart your shell or run: ${target.reloadHint}`));
 }

@@ -16,6 +16,8 @@ import {
   getServerNames,
 } from "../../src/core/completion-generator.js";
 import { buildDoctorJsonReport } from "../../src/commands/doctor.js";
+import { resolveShellInstallTarget } from "../../src/commands/completions.js";
+import { formatStatusJson } from "../../src/commands/status.js";
 
 // ── Mock lockfile ──────────────────────────────────────────────────────────────
 
@@ -218,5 +220,52 @@ describe("buildDoctorJsonReport", () => {
       pluginsUnhealthy: 0,
     });
     expect(report.servers).toHaveLength(2);
+  });
+});
+
+describe("resolveShellInstallTarget & formatStatusJson", () => {
+  it("detects zsh, bash, fish, and PowerShell targets cleanly", () => {
+    const home = "/tmp/fake-home";
+    const zsh = resolveShellInstallTarget({ SHELL: "/bin/zsh" }, "darwin", home);
+    expect(zsh?.shell).toBe("zsh");
+    expect(zsh?.rcFile).toBe(path.join(home, ".zshrc"));
+
+    const fish = resolveShellInstallTarget({ SHELL: "/usr/bin/fish" }, "linux", home);
+    expect(fish?.shell).toBe("fish");
+    expect(fish?.rcFile).toBe(path.join(home, ".config", "fish", "completions", "mcpman.fish"));
+
+    const bash = resolveShellInstallTarget({ SHELL: "/bin/bash" }, "linux", home);
+    expect(bash?.shell).toBe("bash");
+    expect(bash?.rcFile).toBe(path.join(home, ".bashrc"));
+
+    const pwsh = resolveShellInstallTarget({}, "win32", home);
+    expect(pwsh?.shell).toBe("powershell");
+    expect(pwsh?.rcFile).toBe(
+      path.join(home, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"),
+    );
+    expect(pwsh?.snippet).toContain("mcpman completions powershell");
+
+    const customProfile = resolveShellInstallTarget(
+      { PROFILE: "/tmp/custom_profile.ps1" },
+      "win32",
+      home,
+    );
+    expect(customProfile?.rcFile).toBe("/tmp/custom_profile.ps1");
+
+    const unknown = resolveShellInstallTarget({ SHELL: "/bin/csh" }, "linux", home);
+    expect(unknown).toBeNull();
+  });
+
+  it("formats empty and populated status JSON arrays cleanly", () => {
+    expect(JSON.parse(formatStatusJson([]))).toEqual([]);
+    const out = JSON.parse(
+      formatStatusJson([
+        { name: "github", alive: true, responseTimeMs: 12 },
+        { name: "broken", alive: false, responseTimeMs: null, error: "ENOENT" },
+      ]),
+    );
+    expect(out).toHaveLength(2);
+    expect(out[0]?.name).toBe("github");
+    expect(out[1]?.alive).toBe(false);
   });
 });
