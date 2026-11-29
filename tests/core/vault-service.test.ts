@@ -4,6 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -72,6 +73,31 @@ describe("encrypt / decrypt", () => {
     const value = "token=abc!@#$%^&*() 中文";
     const entry = encrypt(value, password);
     expect(decrypt(entry, password)).toBe(value);
+  });
+
+  it("includes GCM auth tag, rejects tampered ciphertext, and supports legacy CBC entries", () => {
+    const password = "aead-password-123";
+    const entry = encrypt("top-secret", password);
+    expect(entry.tag).toBeTruthy();
+
+    const tampered = {
+      ...entry,
+      data: entry.data.slice(0, -2) + (entry.data.endsWith("ff") ? "00" : "ff"),
+    };
+    expect(() => decrypt(tampered, password)).toThrow();
+
+    // Legacy AES-256-CBC entry without tag remains readable
+    const salt = crypto.randomBytes(16);
+    const iv = crypto.randomBytes(16);
+    const key = crypto.pbkdf2Sync(password, salt, 100_000, 32, "sha256");
+    const cbcCipher = crypto.createCipheriv("aes-256-cbc", key, iv);
+    const cbcData = Buffer.concat([cbcCipher.update("legacy-secret", "utf-8"), cbcCipher.final()]);
+    const legacyEntry = {
+      salt: salt.toString("hex"),
+      iv: iv.toString("hex"),
+      data: cbcData.toString("hex"),
+    };
+    expect(decrypt(legacyEntry, password)).toBe("legacy-secret");
   });
 });
 

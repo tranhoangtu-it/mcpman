@@ -1,7 +1,7 @@
 /**
  * vault-service.ts
  * Encrypted secret storage for MCP server credentials.
- * Uses AES-256-CBC + PBKDF2 (node:crypto only, zero extra deps).
+ * Uses AES-256-GCM (with legacy AES-256-CBC decryption fallback) + PBKDF2 (node:crypto only, zero extra deps).
  * Vault file: ~/.mcpman/vault.enc  perms: 0o600
  */
 
@@ -13,11 +13,12 @@ import * as p from "@clack/prompts";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-/** One encrypted secret entry (salt + iv + cipher text, all hex strings). */
+/** One encrypted secret entry (salt + iv + cipher text + optional GCM auth tag, all hex strings). */
 export interface EncryptedEntry {
   salt: string;
   iv: string;
   data: string;
+  tag?: string;
 }
 
 /** Top-level vault file structure persisted to disk. */
@@ -78,25 +79,40 @@ export function writeVault(data: VaultData, vaultPath = getVaultPath()): void {
 
 // ── Crypto ─────────────────────────────────────────────────────────────────
 
-/** Encrypt a plaintext value with a master password. Returns EncryptedEntry. */
+/** Encrypt a plaintext value with a master password using AES-256-GCM. Returns EncryptedEntry. */
 export function encrypt(value: string, password: string): EncryptedEntry {
   const salt = crypto.randomBytes(16);
   const key = crypto.pbkdf2Sync(password, salt, 100_000, 32, "sha256");
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv("aes-256-cbc", key, iv);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(value, "utf-8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
   return {
     salt: salt.toString("hex"),
     iv: iv.toString("hex"),
     data: encrypted.toString("hex"),
+    tag: tag.toString("hex"),
   };
 }
 
-/** Decrypt an EncryptedEntry with the master password. Throws on wrong password. */
+/** Decrypt an EncryptedEntry (AES-256-GCM or legacy AES-256-CBC) with the master password. Throws on wrong password. */
 export function decrypt(entry: EncryptedEntry, password: string): string {
   const salt = Buffer.from(entry.salt, "hex");
   const key = crypto.pbkdf2Sync(password, salt, 100_000, 32, "sha256");
   const iv = Buffer.from(entry.iv, "hex");
+  if (entry.tag) {
+    const tag = Buffer.from(entry.tag, "hex");
+    if (tag.length !== 16) {
+      throw new Error("Invalid authentication tag length");
+    }
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(entry.data, "hex")),
+      decipher.final(),
+    ]);
+    return decrypted.toString("utf-8");
+  }
   const decipher = crypto.createDecipheriv("aes-256-cbc", key, iv);
   const decrypted = Buffer.concat([
     decipher.update(Buffer.from(entry.data, "hex")),
