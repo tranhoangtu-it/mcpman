@@ -87,10 +87,41 @@ const removeCommand = defineCommand({
 
 // ── Sub-command: list ──────────────────────────────────────────────────────
 
+export interface PluginListEntry {
+  package: string;
+  loaded: boolean;
+  name: string | null;
+  prefix: string | null;
+}
+
+export function buildPluginListJson(entries: PluginListEntry[]): {
+  count: number;
+  plugins: PluginListEntry[];
+} {
+  return {
+    count: entries.length,
+    plugins: entries.map((e) => ({ ...e })),
+  };
+}
+
 const listCommand = defineCommand({
   meta: { name: "list", description: "List installed plugins" },
-  run() {
+  args: {
+    json: { type: "boolean", description: "Output as JSON", default: false },
+  },
+  run({ args }) {
     const packages = listPluginPackages();
+
+    if (args.json) {
+      const entries: PluginListEntry[] = packages.map((pkg) => {
+        const loaded = loadPlugin(pkg);
+        return loaded
+          ? { package: pkg, loaded: true, name: loaded.name, prefix: loaded.prefix }
+          : { package: pkg, loaded: false, name: null, prefix: null };
+      });
+      console.log(JSON.stringify(buildPluginListJson(entries), null, 2));
+      return;
+    }
 
     if (packages.length === 0) {
       console.log(pc.dim("No plugins installed. Use `mcpman plugin add <package>`."));

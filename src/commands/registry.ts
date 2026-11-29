@@ -8,12 +8,33 @@
 import { defineCommand } from "citty";
 import pc from "picocolors";
 import {
+  type RegistryEntry,
   addRegistry,
   getDefaultRegistry,
   getRegistries,
   removeRegistry,
   setDefaultRegistry,
 } from "../core/registry-manager.js";
+
+export function buildRegistryListJson(
+  registries: RegistryEntry[],
+  defaultRegistry: string,
+): {
+  count: number;
+  default: string;
+  registries: Array<{ name: string; url: string; builtin: boolean; isDefault: boolean }>;
+} {
+  return {
+    count: registries.length,
+    default: defaultRegistry,
+    registries: registries.map((r) => ({
+      name: r.name,
+      url: r.url,
+      builtin: r.builtin,
+      isDefault: r.name === defaultRegistry,
+    })),
+  };
+}
 
 export default defineCommand({
   meta: {
@@ -36,6 +57,11 @@ export default defineCommand({
       description: "Registry URL (for add)",
       required: false,
     },
+    json: {
+      type: "boolean",
+      description: "Output as JSON (for list)",
+      default: false,
+    },
   },
   async run({ args }) {
     const action = (args.action as string).toLowerCase();
@@ -46,6 +72,10 @@ export default defineCommand({
       case "list": {
         const registries = getRegistries();
         const defaultName = getDefaultRegistry();
+        if (args.json) {
+          console.log(JSON.stringify(buildRegistryListJson(registries, defaultName), null, 2));
+          break;
+        }
 
         console.log(pc.bold("\n  Registries\n"));
         for (const r of registries) {

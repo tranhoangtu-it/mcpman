@@ -134,8 +134,8 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `team` | Manage shared MCP configurations for teams (`init`, `add`, `remove`, `sync`, `share`, `audit`, `list`) |
 | `skill` | Manage skills: install from a JSON spec or npm package, list, remove, sync rules to clients, export |
 | `agent` | Manage agent/mode definitions and sync them across supported clients (`sync`, `list`, `export`) |
-| `plugin` | Manage mcpman plugins for custom registries (`add`, `remove`, `list`) |
-| `registry` | Manage custom registry URLs |
+| `plugin` | Manage mcpman plugins for custom registries (`add`, `remove`, `list`, `--json`) |
+| `registry` | Manage custom registry URLs (`list`, `add`, `remove`, `set-default`, `--json`) |
 | `notify` | Manage event webhooks and shell hooks (`add`, `remove`, `list`, `test`, `--json`) |
 | `export` | Export mcpman config, lockfile, vault, and plugins to a portable JSON file (`--stdout`, `--json`) |
 | `import` | Import mcpman config, lockfile, vault, and plugins from an export file (`--dry-run`, `--yes`, `--json`) |
