@@ -9,7 +9,42 @@ import { defineCommand } from "citty";
 import pc from "picocolors";
 import type { ClientType } from "../clients/types.js";
 import { diffClientConfigs, loadClientConfig } from "../core/config-differ.js";
+import type { ConfigDiff } from "../core/config-differ.js";
 import { CLIENT_DISPLAY } from "./shared-helpers.js";
+
+export interface DiffSummaryReport {
+  clientA: ClientType;
+  clientB: ClientType;
+  identical: boolean;
+  summary: {
+    added: number;
+    removed: number;
+    changed: number;
+    total: number;
+  };
+  diffs: ConfigDiff[];
+}
+
+export function summarizeConfigDiff(
+  clientA: ClientType,
+  clientB: ClientType,
+  diffs: ConfigDiff[],
+): DiffSummaryReport {
+  const added = diffs.filter((d) => d.change === "added").length;
+  const removed = diffs.filter((d) => d.change === "removed").length;
+  const changed = diffs.filter((d) => d.change === "changed").length;
+  return {
+    clientA,
+    clientB,
+    identical: diffs.length === 0,
+    summary: { added, removed, changed, total: diffs.length },
+    diffs,
+  };
+}
+
+export function shouldFailDiff(diffs: ConfigDiff[], exitCodeFlag: boolean): boolean {
+  return Boolean(exitCodeFlag) && diffs.length > 0;
+}
 
 const VALID_CLIENTS: ClientType[] = [
   "claude-desktop",
@@ -46,10 +81,16 @@ export default defineCommand({
       description: "Output results as JSON",
       default: false,
     },
+    "exit-code": {
+      type: "boolean",
+      description: "Exit with code 1 when config drift is detected",
+      default: false,
+    },
   },
   async run({ args }) {
     const clientA = args.clientA as ClientType;
     const clientB = args.clientB as ClientType;
+    const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
 
     if (!VALID_CLIENTS.includes(clientA)) {
       console.error(
@@ -83,9 +124,13 @@ export default defineCommand({
     }
 
     const diffs = diffClientConfigs(configA, configB);
+    const report = summarizeConfigDiff(clientA, clientB, diffs);
 
     if (args.json) {
-      console.log(JSON.stringify({ clientA, clientB, diffs }, null, 2));
+      console.log(JSON.stringify(report, null, 2));
+      if (shouldFailDiff(diffs, exitCodeFlag)) {
+        process.exit(1);
+      }
       return;
     }
 
@@ -113,9 +158,7 @@ export default defineCommand({
       }
     }
 
-    const added = diffs.filter((d) => d.change === "added").length;
-    const removed = diffs.filter((d) => d.change === "removed").length;
-    const changed = diffs.filter((d) => d.change === "changed").length;
+    const { added, removed, changed } = report.summary;
 
     const parts: string[] = [];
     if (added > 0) parts.push(pc.green(`+${added} added`));
@@ -123,5 +166,8 @@ export default defineCommand({
     if (changed > 0) parts.push(pc.yellow(`~${changed} changed`));
 
     console.log(`\n  ${parts.join("  ")}\n`);
+    if (shouldFailDiff(diffs, exitCodeFlag)) {
+      process.exit(1);
+    }
   },
 });

@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import type { ClientConfig } from "../../src/clients/types.js";
 import { diffClientConfigs } from "../../src/core/config-differ.js";
+import { shouldFailDiff, summarizeConfigDiff } from "../../src/commands/diff.js";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -120,5 +121,23 @@ describe("diffClientConfigs — mixed diffs", () => {
     const changedIdx = order.indexOf("changed");
     expect(removedIdx).toBeLessThan(addedIdx);
     expect(addedIdx).toBeLessThan(changedIdx);
+  });
+});
+
+describe("summarizeConfigDiff & shouldFailDiff", () => {
+  it("computes counts and enforces --exit-code only when diffs exist", () => {
+    const emptyReport = summarizeConfigDiff("cursor", "vscode", []);
+    expect(emptyReport.identical).toBe(true);
+    expect(emptyReport.summary).toEqual({ added: 0, removed: 0, changed: 0, total: 0 });
+    expect(shouldFailDiff([], true)).toBe(false);
+
+    const a = cfg({ shared: entry("npx", ["v1"]), old: entry() });
+    const b = cfg({ shared: entry("npx", ["v2"]), fresh: entry() });
+    const diffs = diffClientConfigs(a, b);
+    const report = summarizeConfigDiff("cursor", "vscode", diffs);
+    expect(report.identical).toBe(false);
+    expect(report.summary).toEqual({ added: 1, removed: 1, changed: 1, total: 3 });
+    expect(shouldFailDiff(diffs, false)).toBe(false);
+    expect(shouldFailDiff(diffs, true)).toBe(true);
   });
 });
