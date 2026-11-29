@@ -115,8 +115,8 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `outdated` | Check installed MCP servers for newer versions available on the registry |
 | `update` | Check for and apply updates to installed MCP servers |
 | `upgrade` | Upgrade mcpman to the latest version |
-| `pin` | Pin a server to a specific version |
-| `rollback` | Restore a previous lockfile snapshot |
+| `pin` | Pin or unpin server versions individually or in batch (`--all`, `--list`, `--json`) |
+| `rollback` | Restore a previous lockfile snapshot (`--list`, `--to <n>`, `--json`) |
 | `why` | Show why a server is installed (provenance, clients, profiles) |
 | `run` | Run an installed MCP server with vault secrets injected |
 | `logs` | Stream stdout/stderr from an MCP server |
