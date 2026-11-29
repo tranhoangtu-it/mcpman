@@ -13,10 +13,7 @@ import {
   getServerProvenance,
 } from "../core/why-service.js";
 
-export function filterWhyResultsByClient(
-  results: WhyResult[],
-  clientFilter?: string,
-): WhyResult[] {
+export function filterWhyResultsByClient(results: WhyResult[], clientFilter?: string): WhyResult[] {
   const needle = clientFilter?.trim().toLowerCase();
   if (!needle) return results;
   return results.filter((r) =>
