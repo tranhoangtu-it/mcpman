@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { filterHealthResults, parseConcurrency } from "../../src/commands/health.js";
+import { filterOutdatedResults, parseUpdateTypeFilter } from "../../src/commands/outdated.js";
+import type { UpdateInfo } from "../../src/core/version-checker.js";
+
+describe("health and outdated command helpers", () => {
+  it("parseConcurrency validates defaults and integer range 1..50", () => {
+    expect(parseConcurrency(undefined)).toBe(5);
+    expect(parseConcurrency(" ")).toBe(5);
+    expect(parseConcurrency("12")).toBe(12);
+    expect(() => parseConcurrency("0")).toThrow(/Invalid --concurrency value/);
+    expect(() => parseConcurrency("51")).toThrow(/Invalid --concurrency value/);
+    expect(() => parseConcurrency("abc")).toThrow(/Invalid --concurrency value/);
+  });
+
+  it("filterHealthResults keeps only unhealthy entries when requested", () => {
+    const sample = [
+      { serverName: "ok", status: "healthy" as const, checks: [], checkedAt: "2026-11-29T00:00:00Z" },
+      { serverName: "bad", status: "unhealthy" as const, checks: [], checkedAt: "2026-11-29T00:00:00Z" },
+      { serverName: "unk", status: "unknown" as const, checks: [], checkedAt: "2026-11-29T00:00:00Z" },
+    ];
+    expect(filterHealthResults(sample, false)).toHaveLength(3);
+    expect(filterHealthResults(sample, true).map((r) => r.serverName)).toEqual(["bad"]);
+  });
+
+  it("parseUpdateTypeFilter and filterOutdatedResults filter by server, semver bump type, and outdated flag", () => {
+    expect(parseUpdateTypeFilter(undefined)).toBeUndefined();
+    expect(parseUpdateTypeFilter(" MINOR ")).toBe("minor");
+    expect(() => parseUpdateTypeFilter("prerelease")).toThrow(/Invalid --type value/);
+
+    const items: UpdateInfo[] = [
+      {
+        server: "fetch",
+        packageName: "@modelcontextprotocol/server-fetch",
+        currentVersion: "1.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: true,
+        updateType: "major",
+        source: "npm",
+      },
+      {
+        server: "git",
+        packageName: "@modelcontextprotocol/server-git",
+        currentVersion: "1.0.0",
+        latestVersion: "1.1.0",
+        hasUpdate: true,
+        updateType: "minor",
+        source: "npm",
+      },
+      {
+        server: "memory",
+        packageName: "@modelcontextprotocol/server-memory",
+        currentVersion: "1.0.0",
+        latestVersion: "1.0.0",
+        hasUpdate: false,
+        updateType: "none",
+        source: "npm",
+      },
+    ];
+
+    expect(filterOutdatedResults(items, true).map((r) => r.server)).toEqual(["fetch", "git"]);
+    expect(filterOutdatedResults(items, false, { type: "minor" }).map((r) => r.server)).toEqual(["git"]);
+    expect(filterOutdatedResults(items, false, { server: "memory" }).map((r) => r.server)).toEqual(["memory"]);
+    expect(filterOutdatedResults(items, true, { server: "memory" })).toEqual([]);
+  });
+});

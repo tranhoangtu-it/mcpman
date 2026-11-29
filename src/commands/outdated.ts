@@ -56,8 +56,33 @@ function printTable(results: UpdateInfo[]): void {
   console.log();
 }
 
-export function filterOutdatedResults(results: UpdateInfo[], onlyOutdated: boolean): UpdateInfo[] {
-  return onlyOutdated ? results.filter((r) => r.hasUpdate) : results;
+export type UpdateTypeFilter = "major" | "minor" | "patch";
+
+export function parseUpdateTypeFilter(raw: string | undefined): UpdateTypeFilter | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "major" || normalized === "minor" || normalized === "patch") {
+    return normalized;
+  }
+  throw new Error(`Invalid --type value: ${raw}. Expected major, minor, or patch.`);
+}
+
+export interface OutdatedFilterOptions {
+  server?: string;
+  type?: UpdateTypeFilter;
+}
+
+export function filterOutdatedResults(
+  results: UpdateInfo[],
+  onlyOutdated: boolean,
+  opts: OutdatedFilterOptions = {},
+): UpdateInfo[] {
+  return results.filter((r) => {
+    if (opts.server && r.server !== opts.server) return false;
+    if (opts.type && (!r.hasUpdate || r.updateType !== opts.type)) return false;
+    if (onlyOutdated && !r.hasUpdate) return false;
+    return true;
+  });
 }
 
 // ── Command ───────────────────────────────────────────────────────────────────
@@ -68,6 +93,14 @@ export default defineCommand({
     description: "Check installed MCP servers for newer versions available on the registry",
   },
   args: {
+    server: {
+      type: "string",
+      description: "Check updates for a specific installed server",
+    },
+    type: {
+      type: "string",
+      description: "Filter updates by semver bump level (major, minor, patch)",
+    },
     json: {
       type: "boolean",
       description: "Output results as JSON",
@@ -87,7 +120,32 @@ export default defineCommand({
   async run({ args }) {
     const asJson = Boolean(args.json);
     const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
+    const serverFilter = (args.server as string | undefined) || undefined;
+
+    let typeFilter: UpdateTypeFilter | undefined;
+    try {
+      typeFilter = parseUpdateTypeFilter(args.type as string | undefined);
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else {
+        console.error(pc.red(msg));
+      }
+      process.exit(1);
+    }
+
     const lockfile = readLockfile();
+    if (serverFilter && !Object.hasOwn(lockfile.servers, serverFilter)) {
+      const msg = `Server "${serverFilter}" is not installed in mcpman lockfile.`;
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else {
+        console.error(pc.red(msg));
+      }
+      process.exit(1);
+    }
+
     const entries = Object.entries(lockfile.servers);
 
     if (entries.length === 0) {
@@ -116,11 +174,15 @@ export default defineCommand({
       process.exit(1);
     }
 
-    const outdatedCount = results.filter((r) => r.hasUpdate).length;
     spinner?.success({ text: `Checked ${results.length} server(s)` });
 
-    // Filter to outdated-only if requested
-    const display = filterOutdatedResults(results, Boolean(args.outdated));
+    // Filter to requested server/type/outdated-only subset
+    const display = filterOutdatedResults(results, Boolean(args.outdated), {
+      server: serverFilter,
+      type: typeFilter,
+    });
+    const scoped = serverFilter || typeFilter ? display : results;
+    const outdatedCount = scoped.filter((r) => r.hasUpdate).length;
 
     if (asJson) {
       console.log(JSON.stringify(display, null, 2));

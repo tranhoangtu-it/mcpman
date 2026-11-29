@@ -103,7 +103,33 @@ async function runParallel<T>(tasks: Array<() => Promise<T>>, concurrency: numbe
   return results;
 }
 
-// ── Command ───────────────────────────────────────────────────────────────────
+// ── Helpers & Command ─────────────────────────────────────────────────────────
+
+/**
+ * Parses `--concurrency` (`1`..`50`, defaults to `5` when omitted/blank).
+ */
+export function parseConcurrency(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return 5;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid --concurrency value: ${raw}. Expected an integer between 1 and 50.`);
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 50) {
+    throw new Error(`Invalid --concurrency value: ${raw}. Expected an integer between 1 and 50.`);
+  }
+  return parsed;
+}
+
+/**
+ * Optionally narrows health results to unhealthy servers only.
+ */
+export function filterHealthResults(
+  results: HealthResult[],
+  onlyUnhealthy: boolean,
+): HealthResult[] {
+  return onlyUnhealthy ? results.filter((r) => r.status === "unhealthy") : results;
+}
 
 export default defineCommand({
   meta: {
@@ -114,6 +140,11 @@ export default defineCommand({
     server: {
       type: "string",
       description: "Check a specific server by name",
+    },
+    unhealthy: {
+      type: "boolean",
+      description: "Show only unhealthy servers in output",
+      default: false,
     },
     json: {
       type: "boolean",
@@ -127,13 +158,28 @@ export default defineCommand({
     },
     concurrency: {
       type: "string",
-      description: "Max parallel health checks (default: 5)",
+      description: "Max parallel health checks (default: 5, range: 1..50)",
       default: "5",
     },
   },
   async run({ args }) {
     const asJson = Boolean(args.json);
     const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
+    const onlyUnhealthy = Boolean(args.unhealthy);
+
+    let concurrency: number;
+    try {
+      concurrency = parseConcurrency(args.concurrency as string | undefined);
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else {
+        console.error(pc.red(msg));
+      }
+      process.exit(1);
+    }
+
     const label = args.server ? `Checking ${args.server}...` : "Checking all servers...";
     const spinner = asJson ? null : createSpinner(label).start();
 
@@ -163,7 +209,6 @@ export default defineCommand({
       return;
     }
 
-    const concurrency = Math.max(1, Number.parseInt(args.concurrency ?? "5", 10) || 5);
     const tasks = servers.map((s) => () => checkServerHealth(s.name, s.config));
 
     let results: HealthResult[];
@@ -186,17 +231,22 @@ export default defineCommand({
     });
 
     const unhealthyCount = results.filter((r) => r.status === "unhealthy").length;
+    const display = filterHealthResults(results, onlyUnhealthy);
     spinner?.success({ text: `Checked ${results.length} server(s)` });
 
     if (asJson) {
-      console.log(JSON.stringify(results, null, 2));
+      console.log(JSON.stringify(display, null, 2));
       if (exitCodeFlag && unhealthyCount > 0) {
         process.exit(1);
       }
       return;
     }
 
-    printDashboard(results);
+    if (display.length > 0) {
+      printDashboard(display);
+    } else if (onlyUnhealthy) {
+      console.log(pc.green("\n  No unhealthy servers found.\n"));
+    }
     printSummaryLine(results);
 
     if (unhealthyCount > 0) {
