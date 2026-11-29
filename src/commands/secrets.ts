@@ -11,6 +11,37 @@ import { getMasterPassword, listSecrets, removeSecret, setSecret } from "../core
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+export interface SecretServerSummary {
+  server: string;
+  keys: string[];
+  keyCount?: number;
+}
+
+/**
+ * Build a deterministic JSON summary of stored vault key names (never values).
+ */
+export function buildSecretsListJson(
+  results: Array<{ server: string; keys: string[] }>,
+  server?: string,
+): {
+  server?: string;
+  count: number;
+  servers: Array<{ server: string; keyCount: number; keys: string[] }>;
+} {
+  const sorted = [...results]
+    .sort((a, b) => a.server.localeCompare(b.server))
+    .map((entry) => {
+      const sortedKeys = [...entry.keys].sort((a, b) => a.localeCompare(b));
+      return {
+        server: entry.server,
+        keyCount: sortedKeys.length,
+        keys: sortedKeys,
+      };
+    });
+  const count = sorted.reduce((total, entry) => total + entry.keyCount, 0);
+  return server ? { server, count, servers: sorted } : { count, servers: sorted };
+}
+
 /**
  * Mask a secret value for display.
  * Short values (<= 8 chars): fully masked as "***".
@@ -87,9 +118,20 @@ const listCommand = defineCommand({
       description: "Filter by server name (optional)",
       required: false,
     },
+    json: {
+      type: "boolean",
+      description: "Output key names as JSON (values never decrypted)",
+      default: false,
+    },
   },
   async run({ args }) {
-    const results = listSecrets(args.server || undefined);
+    const serverFilter = args.server || undefined;
+    const results = listSecrets(serverFilter);
+
+    if (args?.json) {
+      console.log(JSON.stringify(buildSecretsListJson(results, serverFilter), null, 2));
+      return;
+    }
 
     if (results.length === 0) {
       const filter = args.server ? ` for ${pc.cyan(args.server)}` : "";

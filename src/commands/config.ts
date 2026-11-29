@@ -11,6 +11,19 @@ import { getConfigValue, readConfig, setConfigValue, writeConfig } from "../core
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+/** Build a deterministic sorted JSON summary of configured CLI keys. */
+export function buildConfigListJson(data: Record<string, unknown>): {
+  count: number;
+  config: Record<string, unknown>;
+} {
+  const sortedConfig: Record<string, unknown> = {};
+  const keys = Object.keys(data).sort((a, b) => a.localeCompare(b));
+  for (const key of keys) {
+    sortedConfig[key] = data[key];
+  }
+  return { count: keys.length, config: sortedConfig };
+}
+
 /**
  * Coerce a string value to the appropriate JS type.
  * Numbers stay numbers, booleans stay booleans, rest are strings.
@@ -76,8 +89,21 @@ const getCommand = defineCommand({
 
 const listCommand = defineCommand({
   meta: { name: "list", description: "List all config values" },
-  run() {
+  args: {
+    json: {
+      type: "boolean",
+      description: "Output as JSON",
+      default: false,
+    },
+  },
+  run({ args }) {
     const data = readConfig();
+
+    if (args?.json) {
+      console.log(JSON.stringify(buildConfigListJson(data), null, 2));
+      return;
+    }
+
     const entries = Object.entries(data);
 
     if (entries.length === 0) {
