@@ -15,6 +15,49 @@ import {
   setEnv,
 } from "../core/env-manager.js";
 
+export const SENSITIVE_ENV_KEY_RE =
+  /(secret|token|password|passwd|api[_-]?key|private[_-]?key|auth)/i;
+
+export interface EnvListJsonServerEntry {
+  keys: string[];
+  values: Record<string, string>;
+}
+
+export interface EnvListJsonResult {
+  server?: string;
+  count: number;
+  servers: Record<string, EnvListJsonServerEntry>;
+}
+
+/**
+ * Build structured JSON payload for `mcpman env list --json`, masking sensitive-looking values
+ * unless `reveal` is explicitly true.
+ */
+export function buildEnvListJson(
+  stores: Record<string, Record<string, string>>,
+  opts?: { server?: string; reveal?: boolean },
+): EnvListJsonResult {
+  const reveal = Boolean(opts?.reveal);
+  const serverNames = Object.keys(stores).sort();
+  const servers: Record<string, EnvListJsonServerEntry> = {};
+
+  for (const srv of serverNames) {
+    const raw = stores[srv] ?? {};
+    const keys = Object.keys(raw).sort();
+    const values: Record<string, string> = {};
+    for (const k of keys) {
+      values[k] = !reveal && SENSITIVE_ENV_KEY_RE.test(k) ? "****" : (raw[k] ?? "");
+    }
+    servers[srv] = { keys, values };
+  }
+
+  return {
+    ...(opts?.server ? { server: opts.server } : {}),
+    count: serverNames.length,
+    servers,
+  };
+}
+
 // ── Sub-commands ──────────────────────────────────────────────────────────────
 
 const setCmd = defineCommand({
@@ -61,8 +104,39 @@ const listCmd = defineCommand({
   meta: { name: "list", description: "List env vars for a server (or all servers)" },
   args: {
     server: { type: "positional", description: "Server name (optional)", required: false },
+    json: { type: "boolean", description: "Output as JSON", default: false },
+    reveal: {
+      type: "boolean",
+      description: "Include unmasked values for sensitive-looking keys in --json",
+      default: false,
+    },
   },
   run({ args }) {
+    if (args.json) {
+      const stores: Record<string, Record<string, string>> = {};
+      if (args.server) {
+        const store = listEnv(args.server);
+        if (Object.keys(store).length > 0) {
+          stores[args.server] = store;
+        }
+      } else {
+        for (const srv of listEnvServers()) {
+          stores[srv] = listEnv(srv);
+        }
+      }
+      console.log(
+        JSON.stringify(
+          buildEnvListJson(stores, {
+            server: args.server || undefined,
+            reveal: Boolean(args.reveal),
+          }),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+
     if (args.server) {
       const store = listEnv(args.server);
       const keys = Object.keys(store);

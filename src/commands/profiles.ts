@@ -9,11 +9,42 @@ import pc from "picocolors";
 import { writeLockfile } from "../core/lockfile.js";
 import type { LockfileData } from "../core/lockfile.js";
 import {
+  type Profile,
   createProfile,
   deleteProfile,
   listProfiles,
   loadProfile,
 } from "../core/profile-service.js";
+
+export interface ProfilesListJsonItem {
+  name: string;
+  description: string;
+  createdAt: string;
+  serverCount: number;
+  servers: string[];
+}
+
+export interface ProfilesListJsonResult {
+  count: number;
+  profiles: ProfilesListJsonItem[];
+}
+
+/** Build structured JSON payload for `mcpman profiles list --json`. */
+export function buildProfilesListJson(profiles: Profile[]): ProfilesListJsonResult {
+  return {
+    count: profiles.length,
+    profiles: profiles.map((p) => {
+      const servers = Object.keys(p.servers ?? {}).sort();
+      return {
+        name: p.name,
+        description: p.description,
+        createdAt: p.createdAt,
+        serverCount: servers.length,
+        servers,
+      };
+    }),
+  };
+}
 
 export default defineCommand({
   meta: {
@@ -35,6 +66,11 @@ export default defineCommand({
       type: "string",
       description: "Profile description (for create)",
       alias: "d",
+    },
+    json: {
+      type: "boolean",
+      description: "Output as JSON (for list)",
+      default: false,
     },
   },
   async run({ args }) {
@@ -82,6 +118,10 @@ export default defineCommand({
 
       case "list": {
         const profiles = listProfiles();
+        if (args.json) {
+          console.log(JSON.stringify(buildProfilesListJson(profiles), null, 2));
+          return;
+        }
         if (profiles.length === 0) {
           console.log(
             pc.dim("  No profiles saved. Create one with: mcpman profiles create <name>"),
