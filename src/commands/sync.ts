@@ -3,10 +3,12 @@
  * `mcpman sync` — detect drift between lockfile and client configs, show diff table, apply fixes.
  *
  * Flags:
- *   --dry-run   Preview only, do not write
- *   --remove    Remove servers in clients that are not in the lockfile
- *   --source    Use a specific client as source of truth instead of lockfile
- *   --yes       Skip confirmation prompt
+ *   --dry-run    Preview only, do not write
+ *   --remove     Remove servers in clients that are not in the lockfile
+ *   --source     Use a specific client as source of truth instead of lockfile
+ *   --yes        Skip confirmation prompt
+ *   --exit-code  Exit with code 1 in --dry-run when drift actions (add/remove) are needed
+ *   --json       Output structured JSON report
  */
 
 import * as p from "@clack/prompts";
@@ -16,8 +18,58 @@ import type { ClientType } from "../clients/types.js";
 import { computeDiff, computeDiffFromClient } from "../core/config-diff.js";
 import type { SyncAction } from "../core/config-diff.js";
 import { readLockfile } from "../core/lockfile.js";
-import { applySyncActions, getClientConfigs } from "../core/sync-engine.js";
+import { type ApplyResult, applySyncActions, getClientConfigs } from "../core/sync-engine.js";
 import { CLIENT_DISPLAY, pad } from "./shared-helpers.js";
+
+export interface SyncJsonReport {
+  source: string;
+  dryRun: boolean;
+  inSync: boolean;
+  counts: {
+    add: number;
+    remove: number;
+    extra: number;
+    ok: number;
+  };
+  actions: Array<{ server: string; client: ClientType; action: SyncAction["action"] }>;
+  applied?: number;
+  removed?: number;
+  failed?: number;
+  errors?: ApplyResult["errors"];
+}
+
+/** Build structured JSON payload summarizing sync diff counts and optional apply results. */
+export function buildSyncJsonReport(opts: {
+  source: string;
+  dryRun: boolean;
+  actions: SyncAction[];
+  result?: ApplyResult;
+}): SyncJsonReport {
+  const add = opts.actions.filter((a) => a.action === "add").length;
+  const remove = opts.actions.filter((a) => a.action === "remove").length;
+  const extra = opts.actions.filter((a) => a.action === "extra").length;
+  const ok = opts.actions.filter((a) => a.action === "ok").length;
+
+  return {
+    source: opts.source,
+    dryRun: opts.dryRun,
+    inSync: add === 0 && remove === 0 && extra === 0,
+    counts: { add, remove, extra, ok },
+    actions: opts.actions.map((a) => ({
+      server: a.server,
+      client: a.client,
+      action: a.action,
+    })),
+    ...(opts.result
+      ? {
+          applied: opts.result.applied,
+          removed: opts.result.removed,
+          failed: opts.result.failed,
+          errors: opts.result.errors,
+        }
+      : {}),
+  };
+}
 
 const VALID_CLIENTS: ClientType[] = [
   "claude-desktop",
@@ -59,78 +111,143 @@ export default defineCommand({
       description: "Skip confirmation prompt",
       default: false,
     },
+    "exit-code": {
+      type: "boolean",
+      description: "Exit with code 1 in --dry-run if sync additions or removals are needed",
+      default: false,
+    },
+    json: {
+      type: "boolean",
+      description: "Output structured JSON report (skips confirmation prompt)",
+      default: false,
+    },
   },
   async run({ args }) {
-    p.intro(`${pc.cyan("mcpman sync")}`);
+    const asJson = Boolean(args.json);
+    const exitOnDrift = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
+    const dryRun = Boolean(args["dry-run"] ?? (args as Record<string, unknown>).dryRun);
+    const sourceLabel = (args.source as string | undefined) ?? "lockfile";
+
+    if (!asJson) {
+      p.intro(`${pc.cyan("mcpman sync")}`);
+    }
 
     // Validate --source flag if provided
     const sourceClient = args.source as ClientType | undefined;
     if (sourceClient && !VALID_CLIENTS.includes(sourceClient)) {
-      p.log.error(
-        `Invalid --source "${sourceClient}". Must be one of: ${VALID_CLIENTS.join(", ")}`,
-      );
+      const msg = `Invalid --source "${sourceClient}". Must be one of: ${VALID_CLIENTS.join(", ")}`;
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else {
+        p.log.error(msg);
+      }
       process.exit(1);
     }
 
     // Read client configs
-    const spinner = p.spinner();
-    spinner.start("Detecting clients and reading configs...");
+    const spinner = asJson ? null : p.spinner();
+    spinner?.start("Detecting clients and reading configs...");
     const { configs, handlers } = await getClientConfigs();
-    spinner.stop(`Found ${configs.size} client(s)`);
+    spinner?.stop(`Found ${configs.size} client(s)`);
 
     if (configs.size === 0) {
-      p.log.warn(
-        "No AI clients detected. Install Claude Desktop, Cursor, VS Code, Windsurf, Claude Code, Roo Code, Codex CLI, OpenCode, Continue, or Zed first.",
-      );
+      if (asJson) {
+        console.log(
+          JSON.stringify(
+            buildSyncJsonReport({ source: sourceLabel, dryRun, actions: [] }),
+            null,
+            2,
+          ),
+        );
+      } else {
+        p.log.warn(
+          "No AI clients detected. Install Claude Desktop, Cursor, VS Code, Windsurf, Claude Code, Roo Code, Codex CLI, OpenCode, Continue, or Zed first.",
+        );
+      }
       process.exit(0);
     }
 
     // Compute diff
-    const diffOptions = { remove: args.remove };
+    const diffOptions = { remove: Boolean(args.remove) };
     let actions: SyncAction[];
     if (sourceClient) {
       if (!configs.has(sourceClient)) {
-        p.log.error(`Source client "${sourceClient}" is not detected or its config is unreadable.`);
+        const msg = `Source client "${sourceClient}" is not detected or its config is unreadable.`;
+        if (asJson) {
+          console.log(JSON.stringify({ error: msg }, null, 2));
+        } else {
+          p.log.error(msg);
+        }
         process.exit(1);
       }
-      p.log.info(`Using ${CLIENT_DISPLAY[sourceClient]} as source of truth`);
+      if (!asJson) {
+        p.log.info(`Using ${CLIENT_DISPLAY[sourceClient]} as source of truth`);
+      }
       actions = computeDiffFromClient(sourceClient, configs, diffOptions);
     } else {
       const lockfile = readLockfile();
       actions = computeDiff(lockfile, configs, diffOptions);
     }
 
-    // Display diff table
-    printDiffTable(actions);
-
     const addCount = actions.filter((a) => a.action === "add").length;
     const extraCount = actions.filter((a) => a.action === "extra").length;
     const removeCount = actions.filter((a) => a.action === "remove").length;
 
+    if (!asJson) {
+      printDiffTable(actions);
+    }
+
     if (addCount === 0 && removeCount === 0 && extraCount === 0) {
-      p.outro(pc.green("All clients are in sync."));
+      if (asJson) {
+        console.log(
+          JSON.stringify(buildSyncJsonReport({ source: sourceLabel, dryRun, actions }), null, 2),
+        );
+      } else {
+        p.outro(pc.green("All clients are in sync."));
+      }
       process.exit(0);
     }
 
-    // Summary line
-    const parts: string[] = [];
-    if (addCount > 0) parts.push(pc.green(`${addCount} to add`));
-    if (removeCount > 0) parts.push(pc.red(`${removeCount} to remove`));
-    if (extraCount > 0) parts.push(pc.yellow(`${extraCount} extra (informational)`));
-    p.log.info(parts.join("  ·  "));
+    if (!asJson) {
+      const parts: string[] = [];
+      if (addCount > 0) parts.push(pc.green(`${addCount} to add`));
+      if (removeCount > 0) parts.push(pc.red(`${removeCount} to remove`));
+      if (extraCount > 0) parts.push(pc.yellow(`${extraCount} extra (informational)`));
+      p.log.info(parts.join("  ·  "));
+    }
 
-    if (args["dry-run"]) {
-      p.outro(pc.dim("Dry run — no changes applied."));
-      process.exit(0);
+    if (dryRun) {
+      if (asJson) {
+        console.log(
+          JSON.stringify(
+            buildSyncJsonReport({ source: sourceLabel, dryRun: true, actions }),
+            null,
+            2,
+          ),
+        );
+      } else {
+        p.outro(pc.dim("Dry run — no changes applied."));
+      }
+      process.exit(exitOnDrift && (addCount > 0 || removeCount > 0) ? 1 : 0);
     }
 
     if (addCount === 0 && removeCount === 0) {
-      p.outro(pc.dim("No additions needed. Extra servers left untouched."));
+      if (asJson) {
+        console.log(
+          JSON.stringify(
+            buildSyncJsonReport({ source: sourceLabel, dryRun: false, actions }),
+            null,
+            2,
+          ),
+        );
+      } else {
+        p.outro(pc.dim("No additions needed. Extra servers left untouched."));
+      }
       process.exit(0);
     }
 
-    // Confirm before applying
-    if (!args.yes) {
+    // Confirm before applying (non-interactive when --yes or --json is set)
+    if (!args.yes && !asJson) {
       const actionParts: string[] = [];
       if (addCount > 0) actionParts.push(`${addCount} addition(s)`);
       if (removeCount > 0) actionParts.push(`${removeCount} removal(s)`);
@@ -145,9 +262,20 @@ export default defineCommand({
     }
 
     // Apply changes
-    spinner.start("Applying sync changes...");
+    spinner?.start("Applying sync changes...");
     const result = await applySyncActions(actions, handlers);
-    spinner.stop("Done");
+    spinner?.stop("Done");
+
+    if (asJson) {
+      console.log(
+        JSON.stringify(
+          buildSyncJsonReport({ source: sourceLabel, dryRun: false, actions, result }),
+          null,
+          2,
+        ),
+      );
+      process.exit(result.failed > 0 ? 1 : 0);
+    }
 
     if (result.applied > 0) {
       p.log.success(`Added ${result.applied} server(s) to client configs.`);

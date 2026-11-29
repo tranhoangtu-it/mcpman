@@ -102,7 +102,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `search` | Search for MCP servers on npm or Smithery registry |
 | `info` | Show detailed metadata for an MCP server (installed or from registry) |
 | `init` | Initialize mcpman.lock in the current project |
-| `sync` | Sync MCP server configs across all detected AI clients |
+| `sync` | Sync MCP server configs across all detected AI clients (`--dry-run`, `--json`, `--exit-code`) |
 | `diff` | Show config diff between two AI clients (`--json`, `--exit-code`) |
 | `migrate` | Migrate MCP server configs from one AI client to another |
 | `doctor` | Check MCP server health and configuration (`--fix`, `--json`) |
