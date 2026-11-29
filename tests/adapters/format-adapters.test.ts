@@ -7,13 +7,15 @@
 import { describe, expect, it } from "vitest";
 import { clientSupportsRules, getFormatAdapter } from "../../src/adapters/format-registry.js";
 import { formatRules as claudeCodeFormatRules } from "../../src/adapters/formats/claude-code-format.js";
-import { formatRules as cursorFormatRules } from "../../src/adapters/formats/cursor-format.js";
-import { formatRules as rooCodeFormatRules } from "../../src/adapters/formats/roo-code-format.js";
 import { formatRules as codexFormatRules } from "../../src/adapters/formats/codex-format.js";
+import { formatRules as continueFormatRules } from "../../src/adapters/formats/continue-format.js";
+import { formatRules as cursorFormatRules } from "../../src/adapters/formats/cursor-format.js";
 import { formatRules as geminiCliFormatRules } from "../../src/adapters/formats/gemini-cli-format.js";
 import { formatRules as opencodeFormatRules } from "../../src/adapters/formats/opencode-format.js";
+import { formatRules as rooCodeFormatRules } from "../../src/adapters/formats/roo-code-format.js";
 import { formatRules as vscodeFormatRules } from "../../src/adapters/formats/vscode-format.js";
 import { formatRules as windsurfFormatRules } from "../../src/adapters/formats/windsurf-format.js";
+import { formatRules as zedFormatRules } from "../../src/adapters/formats/zed-format.js";
 import type { SkillRule } from "../../src/core/skill-types.js";
 
 // ── Shared fixtures ────────────────────────────────────────────────────────
@@ -472,6 +474,54 @@ describe("formatRules - opencode", () => {
     expect(outputs[0].filename).toBe("AGENTS.md");
     expect(outputs[0].content).toContain("## security");
     expect(outputs[0].content).toContain("<!-- Security checks -->");
+    expect(outputs[0].content.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("formatRules - continue", () => {
+  it("registers continue in the rule format registry", () => {
+    expect(clientSupportsRules("continue")).toBe(true);
+    expect(getFormatAdapter("continue")).not.toBeNull();
+  });
+
+  it("formats each rule into .continue/rules/{name}.md with YAML frontmatter", () => {
+    expect(continueFormatRules([])).toEqual([]);
+    const outputs = continueFormatRules([
+      makeRule({
+        name: "api-style",
+        description: "REST conventions",
+        globs: ["src/api/**/*.ts"],
+        alwaysApply: false,
+        content: "Validate inputs with schemas.",
+      }),
+    ]);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0].filename).toBe(".continue/rules/api-style.md");
+    expect(outputs[0].content).toContain('name: "api-style"');
+    expect(outputs[0].content).toContain('description: "REST conventions"');
+    expect(outputs[0].content).toContain('globs: ["src/api/**/*.ts"]');
+    expect(outputs[0].content).toContain("alwaysApply: false");
+    expect(outputs[0].content).toContain("Validate inputs with schemas.");
+    expect(outputs[0].content.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("formatRules - zed", () => {
+  it("registers zed in the rule format registry", () => {
+    expect(clientSupportsRules("zed")).toBe(true);
+    expect(getFormatAdapter("zed")).not.toBeNull();
+  });
+
+  it("emits a single combined .rules file when rules are present", () => {
+    expect(zedFormatRules([])).toEqual([]);
+    const outputs = zedFormatRules([
+      makeRule({ name: "clean-arch", description: "Boundaries", content: "Keep modules small." }),
+    ]);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0].filename).toBe(".rules");
+    expect(outputs[0].content).toContain("# Project Rules");
+    expect(outputs[0].content).toContain("## clean-arch");
+    expect(outputs[0].content).toContain("<!-- Boundaries -->");
     expect(outputs[0].content.endsWith("\n")).toBe(true);
   });
 });

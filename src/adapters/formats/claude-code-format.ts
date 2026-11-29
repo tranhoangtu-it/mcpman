@@ -12,10 +12,10 @@ export interface FormatOutput {
 }
 
 /**
- * Formats skill rules into CLAUDE.md content.
- * Returns a single file that merges all rules under ## headings.
+ * Formats skill rules into a single combined Markdown file.
+ * Shared helper for single-file rule targets such as CLAUDE.md and .rules.
  */
-export function formatRules(rules: SkillRule[]): FormatOutput[] {
+export function formatSingleMarkdownFile(rules: SkillRule[], filename: string): FormatOutput[] {
   if (rules.length === 0) return [];
 
   const sections = rules.map((rule) => {
@@ -33,5 +33,13 @@ export function formatRules(rules: SkillRule[]): FormatOutput[] {
     "",
   ].join("\n");
 
-  return [{ filename: "CLAUDE.md", content }];
+  return [{ filename, content }];
+}
+
+/**
+ * Formats skill rules into CLAUDE.md content.
+ * Returns a single file that merges all rules under ## headings.
+ */
+export function formatRules(rules: SkillRule[]): FormatOutput[] {
+  return formatSingleMarkdownFile(rules, "CLAUDE.md");
 }
