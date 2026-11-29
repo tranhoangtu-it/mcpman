@@ -33,8 +33,8 @@ afterEach(() => {
 // ── Version ────────────────────────────────────────────────────────────────────
 
 describe("version", () => {
-  it("APP_VERSION is 2.0.0", () => {
-    expect(APP_VERSION).toBe("2.0.0");
+  it("APP_VERSION is 2.6.0", () => {
+    expect(APP_VERSION).toBe("2.6.0");
   });
 });
 
@@ -105,7 +105,7 @@ describe("registry CRUD roundtrip", () => {
 describe("completions list", () => {
   it("--list-commands includes all commands", () => {
     const cmds = getCommandList();
-    expect(cmds).toHaveLength(44);
+    expect(cmds).toHaveLength(45);
 
     // All v0.7 commands present
     const v07 = ["create", "link", "watch", "registry", "completions", "why"];

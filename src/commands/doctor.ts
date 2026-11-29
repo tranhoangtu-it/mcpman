@@ -14,6 +14,39 @@ const CHECK_ICON = {
   warn: pc.yellow("⚠"),
 };
 
+export interface DoctorJsonReport {
+  summary: {
+    total: number;
+    healthy: number;
+    unhealthy: number;
+    pluginsTotal: number;
+    pluginsHealthy: number;
+    pluginsUnhealthy: number;
+  };
+  servers: HealthResult[];
+  plugins: PluginHealthSummary["results"];
+}
+
+export function buildDoctorJsonReport(
+  results: HealthResult[],
+  pluginSummary: PluginHealthSummary,
+): DoctorJsonReport {
+  const healthy = results.filter((r) => r.status === "healthy").length;
+  const unhealthy = results.length - healthy;
+  return {
+    summary: {
+      total: results.length,
+      healthy,
+      unhealthy,
+      pluginsTotal: pluginSummary.total,
+      pluginsHealthy: pluginSummary.healthy,
+      pluginsUnhealthy: pluginSummary.unhealthy,
+    },
+    servers: results,
+    plugins: pluginSummary.results,
+  };
+}
+
 export default defineCommand({
   meta: {
     name: "doctor",
@@ -25,13 +58,23 @@ export default defineCommand({
       description: "Show fix suggestions for detected issues",
       default: false,
     },
+    json: {
+      type: "boolean",
+      description: "Output health check results as JSON",
+      default: false,
+    },
   },
   async run({ args }) {
-    console.log(pc.bold("\n  mcpman doctor\n"));
-
     const servers = await getInstalledServers();
 
     if (servers.length === 0) {
+      if (args.json) {
+        const pluginSummary = checkPluginHealth();
+        console.log(JSON.stringify(buildDoctorJsonReport([], pluginSummary), null, 2));
+        if (pluginSummary.unhealthy > 0) process.exit(1);
+        return;
+      }
+      console.log(pc.bold("\n  mcpman doctor\n"));
       console.log(
         pc.dim("  No MCP servers installed. Run mcpman install <server> to get started."),
       );
@@ -41,18 +84,26 @@ export default defineCommand({
     // Run health checks with concurrency limit of 5
     const tasks = servers.map((s) => () => checkServerHealth(s.name, s.config));
     const results = await runParallel(tasks, 5);
+    const pluginSummary = checkPluginHealth();
+    const jsonReport = buildDoctorJsonReport(results, pluginSummary);
 
-    let passed = 0;
-    let failed = 0;
+    if (args.json) {
+      console.log(JSON.stringify(jsonReport, null, 2));
+      if (jsonReport.summary.unhealthy > 0 || pluginSummary.unhealthy > 0) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    console.log(pc.bold("\n  mcpman doctor\n"));
+    const passed = jsonReport.summary.healthy;
+    const failed = jsonReport.summary.unhealthy;
 
     for (const result of results) {
       printServerResult(result, args.fix);
-      if (result.status === "healthy") passed++;
-      else failed++;
     }
 
     // Plugin health checks
-    const pluginSummary = checkPluginHealth();
     if (pluginSummary.total > 0) {
       printPluginSection(pluginSummary);
     }

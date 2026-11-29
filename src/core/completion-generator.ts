@@ -44,6 +44,7 @@ export function getCommandList(): string[] {
     "rollback",
     "validate",
     "status",
+    "health",
     "replay",
     "alias",
     "template",
@@ -107,6 +108,7 @@ export function getClientTypes(): string[] {
 
 export function generateBashCompletion(): string {
   const serverCmds = SERVER_ARG_COMMANDS.join("|");
+  const clientTypes = getClientTypes().join(" ");
   return `# mcpman bash completion
 # Add to ~/.bashrc or ~/.bash_profile:
 #   source <(mcpman completions bash)
@@ -127,7 +129,7 @@ _mcpman_completions() {
       COMPREPLY=($(compgen -W "$(mcpman completions --list-servers 2>/dev/null)" -- "$cur"))
       ;;
     --client|-c)
-      COMPREPLY=($(compgen -W "claude-desktop cursor vscode windsurf claude-code roo-code codex-cli opencode continue zed gemini-cli" -- "$cur"))
+      COMPREPLY=($(compgen -W "${clientTypes}" -- "$cur"))
       ;;
     --runtime|-r)
       COMPREPLY=($(compgen -W "node python" -- "$cur"))
@@ -183,6 +185,7 @@ compdef _mcpman mcpman
 
 export function generateFishCompletion(): string {
   const serverCmds = SERVER_ARG_COMMANDS.join(" ");
+  const clientTypes = getClientTypes().join(" ");
   return `# mcpman fish completion
 # Add to ~/.config/fish/completions/mcpman.fish:
 #   mcpman completions fish > ~/.config/fish/completions/mcpman.fish
@@ -202,12 +205,60 @@ end
 
 # --client flag completions
 complete -c mcpman -l client -s c \\
-  -a "claude-desktop cursor vscode windsurf claude-code roo-code codex-cli opencode continue zed gemini-cli" \\
+  -a "${clientTypes}" \\
   -d "Target client"
 
 # --runtime flag completions
 complete -c mcpman -l runtime -s r \\
   -a "node python" \\
   -d "Runtime"
+`;
+}
+
+// ── PowerShell ─────────────────────────────────────────────────────────────────
+
+export function generatePowerShellCompletion(): string {
+  const serverCmds = SERVER_ARG_COMMANDS.map((c) => `'${c}'`).join(", ");
+  const skillCmds = getSkillSubcommands()
+    .map((c) => `'${c}'`)
+    .join(", ");
+  const clientTypes = getClientTypes()
+    .map((c) => `'${c}'`)
+    .join(", ");
+
+  return `# mcpman PowerShell completion
+# Add to your $PROFILE:
+#   mcpman completions powershell | Out-String | Invoke-Expression
+
+Register-ArgumentCompleter -Native -CommandName mcpman -ScriptBlock {
+  param($wordToComplete, $commandAst, $cursorPosition)
+
+  $tokens = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text })
+  $endingWithSpace = $commandAst.Extent.Text.Length -lt $cursorPosition
+  $prev = if ($tokens.Count -ge 2 -and $endingWithSpace) {
+    $tokens[$tokens.Count - 1]
+  } elseif ($tokens.Count -ge 3) {
+    $tokens[$tokens.Count - 2]
+  } else {
+    ''
+  }
+
+  $candidates = @()
+  if (($tokens.Count -le 1) -or ($tokens.Count -eq 2 -and -not $endingWithSpace)) {
+    $candidates = @(mcpman completions --list-commands 2>$null)
+  } elseif ($prev -in @('--client', '-c', '--source', '-s')) {
+    $candidates = @(${clientTypes})
+  } elseif ($prev -in @('--runtime', '-r')) {
+    $candidates = @('node', 'python')
+  } elseif ($prev -eq 'skill') {
+    $candidates = @(${skillCmds})
+  } elseif ($prev -in @(${serverCmds})) {
+    $candidates = @(mcpman completions --list-servers 2>$null)
+  }
+
+  $candidates |
+    Where-Object { $_ -like "$wordToComplete*" } |
+    ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }
+}
 `;
 }

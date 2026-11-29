@@ -10,10 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   generateBashCompletion,
   generateFishCompletion,
+  generatePowerShellCompletion,
   generateZshCompletion,
   getCommandList,
   getServerNames,
 } from "../../src/core/completion-generator.js";
+import { buildDoctorJsonReport } from "../../src/commands/doctor.js";
 
 // ── Mock lockfile ──────────────────────────────────────────────────────────────
 
@@ -59,7 +61,8 @@ afterEach(() => {
 describe("getCommandList", () => {
   it("returns all subcommands", () => {
     const cmds = getCommandList();
-    expect(cmds.length).toBe(44);
+    expect(cmds.length).toBe(45);
+    expect(cmds).toContain("health");
   });
 
   it("includes all v0.8 new commands", () => {
@@ -168,5 +171,52 @@ describe("generateFishCompletion", () => {
   it("disables default file completion", () => {
     const script = generateFishCompletion();
     expect(script).toContain("-f");
+  });
+});
+
+// ── generatePowerShellCompletion & doctor JSON report ──────────────────────────
+
+describe("generatePowerShellCompletion", () => {
+  it("registers native argument completer with commands, servers, and clients", () => {
+    const script = generatePowerShellCompletion();
+    expect(script).toContain("Register-ArgumentCompleter -Native -CommandName mcpman");
+    expect(script).toContain("--list-commands");
+    expect(script).toContain("--list-servers");
+    expect(script).toContain("gemini-cli");
+    expect(script).toContain("continue");
+  });
+});
+
+describe("buildDoctorJsonReport", () => {
+  it("summarizes healthy and unhealthy servers plus plugin counts", () => {
+    const report = buildDoctorJsonReport(
+      [
+        {
+          serverName: "github",
+          checks: [{ name: "binary", passed: true, message: "found" }],
+          status: "healthy",
+        },
+        {
+          serverName: "broken",
+          checks: [{ name: "binary", passed: false, message: "missing" }],
+          status: "unhealthy",
+        },
+      ],
+      {
+        total: 1,
+        healthy: 1,
+        unhealthy: 0,
+        results: [{ packageName: "mcpman-plugin-example", loadable: true, prefixUnique: true, resolvable: true }],
+      },
+    );
+    expect(report.summary).toEqual({
+      total: 2,
+      healthy: 1,
+      unhealthy: 1,
+      pluginsTotal: 1,
+      pluginsHealthy: 1,
+      pluginsUnhealthy: 0,
+    });
+    expect(report.servers).toHaveLength(2);
   });
 });

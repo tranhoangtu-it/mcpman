@@ -13,6 +13,7 @@ import pc from "picocolors";
 import {
   generateBashCompletion,
   generateFishCompletion,
+  generatePowerShellCompletion,
   generateZshCompletion,
   getCommandList,
   getServerNames,
@@ -21,12 +22,12 @@ import {
 export default defineCommand({
   meta: {
     name: "completions",
-    description: "Generate shell completion scripts (bash, zsh, fish)",
+    description: "Generate shell completion scripts (bash, zsh, fish, powershell)",
   },
   args: {
     shell: {
       type: "positional",
-      description: "Shell: bash, zsh, fish, or install",
+      description: "Shell: bash, zsh, fish, powershell, or install",
       required: false,
     },
     "list-commands": {
@@ -72,12 +73,19 @@ export default defineCommand({
         process.stdout.write(generateFishCompletion());
         break;
 
+      case "powershell":
+      case "pwsh":
+        process.stdout.write(generatePowerShellCompletion());
+        break;
+
       case "install":
         await installCompletion();
         break;
 
       default:
-        console.error(pc.red(`  Error: Unknown shell '${shell}'. Use: bash, zsh, or fish.`));
+        console.error(
+          pc.red(`  Error: Unknown shell '${shell}'. Use: bash, zsh, fish, or powershell.`),
+        );
         process.exit(1);
     }
   },
@@ -86,15 +94,20 @@ export default defineCommand({
 function printUsage(): void {
   console.log(pc.bold("\n  mcpman completions — Shell completion setup\n"));
   console.log("  Usage:");
-  console.log(`    ${pc.cyan("mcpman completions bash")}    Output bash completion script`);
-  console.log(`    ${pc.cyan("mcpman completions zsh")}     Output zsh completion script`);
-  console.log(`    ${pc.cyan("mcpman completions fish")}    Output fish completion script`);
-  console.log(`    ${pc.cyan("mcpman completions install")} Auto-detect shell and install\n`);
+  console.log(`    ${pc.cyan("mcpman completions bash")}        Output bash completion script`);
+  console.log(`    ${pc.cyan("mcpman completions zsh")}         Output zsh completion script`);
+  console.log(`    ${pc.cyan("mcpman completions fish")}        Output fish completion script`);
+  console.log(
+    `    ${pc.cyan("mcpman completions powershell")}  Output PowerShell completion script`,
+  );
+  console.log(`    ${pc.cyan("mcpman completions install")}     Auto-detect shell and install\n`);
   console.log("  Quick setup:");
   console.log(`    ${pc.dim("# bash")}`);
   console.log(`    ${pc.cyan("source <(mcpman completions bash)")}`);
   console.log(`    ${pc.dim("# zsh")}`);
-  console.log(`    ${pc.cyan("source <(mcpman completions zsh)")}\n`);
+  console.log(`    ${pc.cyan("source <(mcpman completions zsh)")}`);
+  console.log(`    ${pc.dim("# powershell")}`);
+  console.log(`    ${pc.cyan("mcpman completions powershell | Out-String | Invoke-Expression")}\n`);
 }
 
 async function installCompletion(): Promise<void> {

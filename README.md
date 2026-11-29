@@ -39,7 +39,7 @@ npx mcpman@latest install @modelcontextprotocol/server-github
 
 # Inspect installed servers, verify health, and prevent drift across clients
 mcpman list
-mcpman doctor
+mcpman doctor --json
 mcpman sync --dry-run
 ```
 
@@ -68,7 +68,7 @@ mcpman install
 - **Version control.** `outdated`, `update`, `pin`, and `rollback`.
 - **Team sharing.** `mcpman team` manages a shared config in `.mcpman/team.json`.
 - **Runs as an MCP server itself.** `mcpman serve` exposes mcpman over stdio for AI agents.
-- **Extras.** Embedded web dashboard (`dashboard`), plugins for custom registries (`plugin`), skills and agent-config sync (`skill`, `agent`, covering all 10 file-based rule clients and 8 native agent clients incl. `.cursor/agents/*.md` for Cursor, `.windsurf/workflows/*.md` for Windsurf, `GEMINI.md` / `.gemini/agents/*.md` for Gemini CLI, `.github/instructions/*.instructions.md` / `.github/agents/*.agent.md` for VS Code Copilot, `AGENTS.md` / `.opencode/agent/*.md` for OpenCode, `.continue/rules/*.md` for Continue, and `.rules` for Zed), shell completions for bash, zsh and fish.
+- **Extras.** Embedded web dashboard (`dashboard`), plugins for custom registries (`plugin`), skills and agent-config sync (`skill`, `agent`, covering all 10 file-based rule clients and 8 native agent clients incl. `.cursor/agents/*.md` for Cursor, `.windsurf/workflows/*.md` for Windsurf, `GEMINI.md` / `.gemini/agents/*.md` for Gemini CLI, `.github/instructions/*.instructions.md` / `.github/agents/*.agent.md` for VS Code Copilot, `AGENTS.md` / `.opencode/agent/*.md` for OpenCode, `.continue/rules/*.md` for Continue, and `.rules` for Zed), shell completions for bash, zsh, fish, and PowerShell (`mcpman completions powershell`).
 
 ## Supported clients
 
@@ -105,7 +105,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `sync` | Sync MCP server configs across all detected AI clients |
 | `diff` | Show config diff between two AI clients |
 | `migrate` | Migrate MCP server configs from one AI client to another |
-| `doctor` | Check MCP server health and configuration |
+| `doctor` | Check MCP server health and configuration (`--fix`, `--json`) |
 | `status` | Show live process status for installed MCP servers |
 | `health` | Real-time health monitoring dashboard for installed MCP servers |
 | `test` | Test MCP server connectivity and capabilities |
@@ -142,7 +142,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `replay` | Replay a previous mcpman command from history |
 | `serve` | Start mcpman as an MCP server (stdio transport) for AI agent use |
 | `dashboard` | Start the mcpman embedded web dashboard |
-| `completions` | Generate shell completion scripts (bash, zsh, fish) |
+| `completions` | Generate shell completion scripts (bash, zsh, fish, powershell) |
 
 ## Related
 
