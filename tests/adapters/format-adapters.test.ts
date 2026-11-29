@@ -5,10 +5,12 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { clientSupportsRules, getFormatAdapter } from "../../src/adapters/format-registry.js";
 import { formatRules as claudeCodeFormatRules } from "../../src/adapters/formats/claude-code-format.js";
 import { formatRules as cursorFormatRules } from "../../src/adapters/formats/cursor-format.js";
 import { formatRules as rooCodeFormatRules } from "../../src/adapters/formats/roo-code-format.js";
 import { formatRules as codexFormatRules } from "../../src/adapters/formats/codex-format.js";
+import { formatRules as geminiCliFormatRules } from "../../src/adapters/formats/gemini-cli-format.js";
 import { formatRules as windsurfFormatRules } from "../../src/adapters/formats/windsurf-format.js";
 import type { SkillRule } from "../../src/core/skill-types.js";
 
@@ -399,5 +401,30 @@ describe("windsurf-format — formatRules()", () => {
     const outputs = windsurfFormatRules(rules);
     expect(outputs[0].filename).toBe(".windsurf/rules/rule-x.md");
     expect(outputs[1].filename).toBe(".windsurf/rules/rule-y.md");
+  });
+});
+
+describe("formatRules - gemini-cli", () => {
+  it("registers gemini-cli in the rule format registry", () => {
+    expect(clientSupportsRules("gemini-cli")).toBe(true);
+    expect(getFormatAdapter("gemini-cli")).not.toBeNull();
+  });
+
+  it("returns empty array when rules list is empty", () => {
+    expect(geminiCliFormatRules([])).toEqual([]);
+  });
+
+  it("combines multiple rules into a single GEMINI.md output", () => {
+    const outputs = geminiCliFormatRules([
+      makeRule({ name: "style", description: "Style guide", content: "Use TypeScript strict mode." }),
+      makeRule({ name: "testing", content: "Write unit tests." }),
+    ]);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0].filename).toBe("GEMINI.md");
+    expect(outputs[0].content).toContain("# Project Rules");
+    expect(outputs[0].content).toContain("## style");
+    expect(outputs[0].content).toContain("<!-- Style guide -->");
+    expect(outputs[0].content).toContain("## testing");
+    expect(outputs[0].content.endsWith("\n")).toBe(true);
   });
 });

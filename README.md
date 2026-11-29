@@ -68,7 +68,7 @@ mcpman install
 - **Version control.** `outdated`, `update`, `pin`, and `rollback`.
 - **Team sharing.** `mcpman team` manages a shared config in `.mcpman/team.json`.
 - **Runs as an MCP server itself.** `mcpman serve` exposes mcpman over stdio for AI agents.
-- **Extras.** Embedded web dashboard (`dashboard`), plugins for custom registries (`plugin`), skills and agent-config sync (`skill`, `agent`), shell completions for bash, zsh and fish.
+- **Extras.** Embedded web dashboard (`dashboard`), plugins for custom registries (`plugin`), skills and agent-config sync (`skill`, `agent`, including `GEMINI.md` and `.gemini/agents/*.md` for Gemini CLI), shell completions for bash, zsh and fish.
 
 ## Supported clients
 

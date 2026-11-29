@@ -6,9 +6,14 @@
  */
 
 import { describe, expect, it } from "vitest";
+import {
+  clientSupportsAgents,
+  getAgentFormatAdapter,
+} from "../../src/adapters/agent-format-registry.js";
 import { formatAgents as claudeCodeFormatAgents } from "../../src/adapters/formats/claude-code-agent-format.js";
 import { formatAgents as rooCodeFormatAgents } from "../../src/adapters/formats/roo-code-agent-format.js";
 import { formatAgents as codexFormatAgents } from "../../src/adapters/formats/codex-agent-format.js";
+import { formatAgents as geminiCliFormatAgents } from "../../src/adapters/formats/gemini-cli-agent-format.js";
 import type { AgentSpec } from "../../src/core/skill-types.js";
 
 // ── Shared fixtures ────────────────────────────────────────────────────────
@@ -430,5 +435,40 @@ describe("codex-agent-format — formatAgents()", () => {
   it("content ends with newline", () => {
     const [output] = codexFormatAgents([makeAgent()]);
     expect(output.content.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("formatAgents - gemini-cli", () => {
+  it("registers gemini-cli in the agent format registry", () => {
+    expect(clientSupportsAgents("gemini-cli")).toBe(true);
+    expect(getAgentFormatAdapter("gemini-cli")).not.toBeNull();
+  });
+
+  it("maps abstract model tiers to Gemini 2.5 model IDs and .gemini/agents paths", () => {
+    const outputs = geminiCliFormatAgents([
+      makeAgent({
+        name: "reviewer",
+        description: "Reviews pull requests",
+        model: "powerful",
+        tools: ["read_file", "grep"],
+        deniedTools: ["write_file"],
+        role: "Inspect diffs carefully.",
+        instructions: "Always check edge cases.",
+      }),
+      makeAgent({ name: "helper", model: "fast", role: "Fast helper." }),
+    ]);
+
+    expect(outputs).toHaveLength(2);
+    expect(outputs[0].filename).toBe(".gemini/agents/reviewer.md");
+    expect(outputs[0].content).toContain("name: reviewer");
+    expect(outputs[0].content).toContain("description: Reviews pull requests");
+    expect(outputs[0].content).toContain("model: gemini-2.5-pro");
+    expect(outputs[0].content).toContain("tools: [read_file, grep]");
+    expect(outputs[0].content).toContain("denied_tools: [write_file]");
+    expect(outputs[0].content).toContain("Inspect diffs carefully.");
+    expect(outputs[0].content).toContain("Always check edge cases.");
+    expect(outputs[1].filename).toBe(".gemini/agents/helper.md");
+    expect(outputs[1].content).toContain("model: gemini-2.5-flash-lite");
+    expect(outputs[0].content.endsWith("\n")).toBe(true);
   });
 });

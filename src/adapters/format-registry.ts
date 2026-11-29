@@ -12,6 +12,7 @@ import type { SkillRule } from "../core/skill-types.js";
 import * as claudeCodeFormat from "./formats/claude-code-format.js";
 import * as codexFormat from "./formats/codex-format.js";
 import * as cursorFormat from "./formats/cursor-format.js";
+import * as geminiCliFormat from "./formats/gemini-cli-format.js";
 import * as rooCodeFormat from "./formats/roo-code-format.js";
 import * as windsurfFormat from "./formats/windsurf-format.js";
 
@@ -27,6 +28,7 @@ const SUPPORTED_CLIENTS = new Set<ClientType>([
   "roo-code",
   "codex-cli",
   "windsurf",
+  "gemini-cli",
 ]);
 
 /** Returns true if the client supports rule file syncing */
@@ -55,13 +57,15 @@ export function getFormatAdapter(clientType: ClientType): FormatAdapter | null {
     case "windsurf":
       return windsurfFormat;
 
+    case "gemini-cli":
+      return geminiCliFormat;
+
     // Clients without file-based rule support
     case "claude-desktop":
     case "vscode":
     case "opencode":
     case "continue":
     case "zed":
-    case "gemini-cli":
       return null;
   }
 }
