@@ -47,6 +47,39 @@ function countVulns(vulns: SecurityReport["vulnerabilities"]): string {
   return parts.join(", ");
 }
 
+export interface AuditSummary {
+  total: number;
+  npmCount: number;
+  nonNpmCount: number;
+  withIssues: number;
+  vulnerabilities: {
+    critical: number;
+    high: number;
+    moderate: number;
+    low: number;
+  };
+}
+
+export function summarizeAuditReports(reports: SecurityReport[]): AuditSummary {
+  const vulnerabilities = { critical: 0, high: 0, moderate: 0, low: 0 };
+  let npmCount = 0;
+  let withIssues = 0;
+  for (const r of reports) {
+    if (r.source === "npm") npmCount++;
+    if (r.riskLevel !== "LOW" && r.riskLevel !== "UNKNOWN") withIssues++;
+    for (const v of r.vulnerabilities) {
+      vulnerabilities[v.severity]++;
+    }
+  }
+  return {
+    total: reports.length,
+    npmCount,
+    nonNpmCount: reports.length - npmCount,
+    withIssues,
+    vulnerabilities,
+  };
+}
+
 // Print a single security report
 function printReport(report: SecurityReport): void {
   const riskColored = colorRisk(report.riskLevel, report.score);
@@ -110,7 +143,7 @@ export default defineCommand({
       description: "Output SARIF 2.1.0 report for CI code scanning",
       default: false,
     },
-    failOn: {
+    "fail-on": {
       type: "string",
       description: "Exit 1 if any finding meets severity threshold (low|medium|high|critical)",
     },
@@ -126,13 +159,25 @@ export default defineCommand({
     },
   },
   async run({ args }) {
+    const quiet = Boolean(args.json || args.sarif);
+    const failError = (message: string): never => {
+      if (args.json) {
+        console.log(JSON.stringify({ error: message }, null, 2));
+      } else {
+        console.error(pc.red(message));
+      }
+      return process.exit(1);
+    };
+
+    const rawFailOn = (args["fail-on"] ?? (args as Record<string, unknown>).failOn) as
+      | string
+      | undefined;
     let failThreshold: FailSeverity | null = null;
-    if (args.failOn) {
+    if (rawFailOn) {
       try {
-        failThreshold = parseFailSeverity(args.failOn);
+        failThreshold = parseFailSeverity(rawFailOn);
       } catch (err) {
-        console.error(pc.red(err instanceof Error ? err.message : String(err)));
-        process.exit(1);
+        return failError(err instanceof Error ? err.message : String(err));
       }
     }
 
@@ -158,15 +203,16 @@ export default defineCommand({
     const targets: typeof servers = {};
     if (args.server) {
       if (!servers[args.server]) {
-        console.error(pc.red(`\n  Server "${args.server}" not found in lockfile.\n`));
-        process.exit(1);
+        return failError(`Server "${args.server}" not found in lockfile.`);
       }
       targets[args.server] = servers[args.server];
     } else {
       Object.assign(targets, servers);
     }
 
-    const spinner = createSpinner(`Scanning ${Object.keys(targets).length} server(s)...`).start();
+    const spinner = quiet
+      ? null
+      : createSpinner(`Scanning ${Object.keys(targets).length} server(s)...`).start();
 
     let reports: SecurityReport[];
     try {
@@ -174,12 +220,11 @@ export default defineCommand({
         ? [await scanServer(args.server, targets[args.server])]
         : await scanAllServers(targets);
     } catch (err) {
-      spinner.error({ text: "Scan failed" });
-      console.error(pc.red(String(err)));
-      process.exit(1);
+      spinner?.error({ text: "Scan failed" });
+      return failError(err instanceof Error ? err.message : String(err));
     }
 
-    spinner.success({ text: `Scanned ${reports.length} server(s)` });
+    spinner?.success({ text: `Scanned ${reports.length} server(s)` });
 
     if (args.sarif) {
       console.log(JSON.stringify(formatAuditSarif(reports), null, 2));
@@ -207,15 +252,14 @@ export default defineCommand({
     console.log(pc.dim(`  ${"─".repeat(60)}`));
 
     // Summary
-    const withIssues = reports.filter((r) => r.riskLevel !== "LOW" && r.riskLevel !== "UNKNOWN");
-    const npmReports = reports.filter((r) => r.source === "npm");
+    const summary = summarizeAuditReports(reports);
     const parts: string[] = [];
-    parts.push(`${reports.length} server(s) scanned`);
-    if (npmReports.length < reports.length) {
-      parts.push(pc.dim(`${reports.length - npmReports.length} non-npm (unverified)`));
+    parts.push(`${summary.total} server(s) scanned`);
+    if (summary.nonNpmCount > 0) {
+      parts.push(pc.dim(`${summary.nonNpmCount} non-npm (unverified)`));
     }
-    if (withIssues.length > 0) {
-      parts.push(pc.yellow(`${withIssues.length} with issues`));
+    if (summary.withIssues > 0) {
+      parts.push(pc.yellow(`${summary.withIssues} with issues`));
     } else {
       parts.push(pc.green("all clear"));
     }

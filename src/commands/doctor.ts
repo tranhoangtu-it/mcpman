@@ -5,7 +5,17 @@ import { checkServerHealth } from "../core/health-checker.js";
 import type { HealthResult } from "../core/health-checker.js";
 import { checkPluginHealth } from "../core/plugin-health-checker.js";
 import type { PluginHealthSummary } from "../core/plugin-health-checker.js";
+import type { InstalledServer } from "../core/server-inventory.js";
 import { getInstalledServers } from "../core/server-inventory.js";
+
+export function filterDoctorServers(
+  servers: InstalledServer[],
+  serverName?: string,
+): InstalledServer[] {
+  const target = serverName?.trim();
+  if (!target) return servers;
+  return servers.filter((s) => s.name === target);
+}
 
 const CHECK_ICON = {
   pass: pc.green("✓"),
@@ -53,6 +63,10 @@ export default defineCommand({
     description: "Check MCP server health and configuration",
   },
   args: {
+    server: {
+      type: "string",
+      description: "Check a single installed server by name",
+    },
     fix: {
       type: "boolean",
       description: "Show fix suggestions for detected issues",
@@ -65,9 +79,20 @@ export default defineCommand({
     },
   },
   async run({ args }) {
-    const servers = await getInstalledServers();
+    const allServers = await getInstalledServers();
+    const targetServer = args.server?.trim() || undefined;
+    const servers = filterDoctorServers(allServers, targetServer);
 
     if (servers.length === 0) {
+      if (targetServer) {
+        const message = `Server "${targetServer}" not found across installed clients.`;
+        if (args.json) {
+          console.log(JSON.stringify({ error: message }, null, 2));
+        } else {
+          console.error(pc.red(`\n  ${message}\n`));
+        }
+        process.exit(1);
+      }
       if (args.json) {
         const pluginSummary = checkPluginHealth();
         console.log(JSON.stringify(buildDoctorJsonReport([], pluginSummary), null, 2));
@@ -84,7 +109,9 @@ export default defineCommand({
     // Run health checks with concurrency limit of 5
     const tasks = servers.map((s) => () => checkServerHealth(s.name, s.config));
     const results = await runParallel(tasks, 5);
-    const pluginSummary = checkPluginHealth();
+    const pluginSummary: PluginHealthSummary = targetServer
+      ? { total: 0, healthy: 0, unhealthy: 0, results: [] }
+      : checkPluginHealth();
     const jsonReport = buildDoctorJsonReport(results, pluginSummary);
 
     if (args.json) {
