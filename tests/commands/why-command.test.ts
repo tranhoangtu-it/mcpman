@@ -7,7 +7,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { formatWhyOutput, getServerProvenance, scanProfiles } from "../../src/core/why-service.js";
+import { getInstalledClients } from "../../src/clients/client-detector.js";
+import {
+  formatWhyOutput,
+  getAllServerProvenance,
+  getServerProvenance,
+  scanProfiles,
+} from "../../src/core/why-service.js";
 
 // ── Mock client-detector ───────────────────────────────────────────────────────
 
@@ -199,5 +205,45 @@ describe("formatWhyOutput", () => {
     const result = await getServerProvenance("my-server", lockfilePath, profilesDir);
     const output = formatWhyOutput(result!);
     expect(output).toContain("registered");
+  });
+});
+
+// ── getAllServerProvenance ─────────────────────────────────────────────────────
+
+describe("getAllServerProvenance", () => {
+  it("combines lockfile entries and orphaned client servers and supports orphanedOnly", async () => {
+    writeLock({ "my-server": baseEntry });
+    const mockedClients = [
+      {
+        type: "claude-desktop" as const,
+        readConfig: vi.fn().mockResolvedValue({ servers: {} }),
+      },
+      {
+        type: "cursor" as const,
+        readConfig: vi.fn().mockResolvedValue({
+          servers: {
+            "my-server": { command: "npx" },
+            "orphan-srv": { command: "uvx" },
+          },
+        }),
+      },
+    ];
+    vi.mocked(getInstalledClients).mockResolvedValue(mockedClients as never);
+    try {
+      const all = await getAllServerProvenance(lockfilePath, profilesDir, false);
+      expect(all.map((r) => r.name)).toEqual(["my-server", "orphan-srv"]);
+      expect(all[0]?.orphaned).toBe(false);
+      expect(all[1]?.orphaned).toBe(true);
+      expect(all[1]?.clients.find((c) => c.type === "cursor")?.registered).toBe(true);
+
+      const onlyOrphans = await getAllServerProvenance(lockfilePath, profilesDir, true);
+      expect(onlyOrphans).toHaveLength(1);
+      expect(onlyOrphans[0]?.name).toBe("orphan-srv");
+    } finally {
+      vi.mocked(getInstalledClients).mockResolvedValue([
+        { type: "claude-desktop" as const, readConfig: vi.fn().mockResolvedValue({ servers: {} }) },
+        { type: "cursor" as const, readConfig: vi.fn().mockResolvedValue({ servers: {} }) },
+      ] as never);
+    }
   });
 });

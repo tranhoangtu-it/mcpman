@@ -99,6 +99,41 @@ export async function getServerProvenance(
   };
 }
 
+/**
+ * Collect provenance for every server present in the lockfile or detected client configs.
+ * Set `orphanedOnly = true` to return only servers missing from the lockfile.
+ */
+export async function getAllServerProvenance(
+  lockfilePath?: string,
+  profilesDir?: string,
+  orphanedOnly = false,
+): Promise<WhyResult[]> {
+  const lockfile = readLockfile(lockfilePath);
+  const names = new Set<string>(Object.keys(lockfile.servers));
+
+  const { getInstalledClients } = await import("../clients/client-detector.js");
+  const handlers = await getInstalledClients();
+  for (const handler of handlers) {
+    try {
+      const config = await handler.readConfig();
+      for (const name of Object.keys(config.servers ?? {})) {
+        names.add(name);
+      }
+    } catch {
+      // Skip unreadable client configs
+    }
+  }
+
+  const results: WhyResult[] = [];
+  for (const name of [...names].sort()) {
+    const prov = await getServerProvenance(name, lockfilePath, profilesDir);
+    if (!prov) continue;
+    if (orphanedOnly && !prov.orphaned) continue;
+    results.push(prov);
+  }
+  return results;
+}
+
 /** Build client status list: all known clients with registered flag */
 async function buildClientStatuses(
   serverName: string,
