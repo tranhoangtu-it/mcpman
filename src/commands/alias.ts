@@ -39,11 +39,28 @@ const removeCmd = defineCommand({
   },
 });
 
+export interface AliasListJsonReport {
+  count: number;
+  aliases: Array<{ name: string; command: string }>;
+}
+
+export function buildAliasListJson(
+  aliases: Array<{ name: string; command: string }>,
+): AliasListJsonReport {
+  return { count: aliases.length, aliases };
+}
+
 const listCmd = defineCommand({
   meta: { name: "list", description: "List all aliases" },
-  args: {},
-  run() {
+  args: {
+    json: { type: "boolean", description: "Output aliases as JSON", default: false },
+  },
+  run({ args }) {
     const aliases = listAliases();
+    if (args.json) {
+      console.log(JSON.stringify(buildAliasListJson(aliases), null, 2));
+      return;
+    }
     if (aliases.length === 0) {
       console.log(pc.dim("\n  No aliases defined. Use `mcpman alias add <name> <command>`.\n"));
       return;

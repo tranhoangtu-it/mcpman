@@ -45,12 +45,36 @@ const rmCmd = defineCommand({
   },
 });
 
+export interface GroupEntryJson {
+  name: string;
+  servers: string[];
+}
+
+export interface GroupListJsonReport {
+  count: number;
+  groups: GroupEntryJson[];
+}
+
+export function buildGroupListJson(groups: GroupEntryJson[]): GroupListJsonReport {
+  return { count: groups.length, groups };
+}
+
 const listCmd = defineCommand({
   meta: { name: "list", description: "List all groups (or members of a group)" },
   args: {
     name: { type: "positional", description: "Group name (optional)", required: false },
+    json: { type: "boolean", description: "Output groups as JSON", default: false },
   },
   run({ args }) {
+    if (args.json) {
+      const entries = args.name
+        ? groupExists(args.name)
+          ? [{ name: args.name, servers: getGroup(args.name) }]
+          : []
+        : listGroups().map((g) => ({ name: g, servers: getGroup(g) }));
+      console.log(JSON.stringify(buildGroupListJson(entries), null, 2));
+      return;
+    }
     if (args.name) {
       const members = getGroup(args.name);
       if (members.length === 0) {
