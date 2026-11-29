@@ -7,7 +7,7 @@
 import { defineCommand } from "citty";
 import pc from "picocolors";
 import { addHook, fireEvent, listHooks, removeHook } from "../core/notify-service.js";
-import type { HookEvent, HookType } from "../core/notify-service.js";
+import type { HookEvent, HookType, NotifyHook } from "../core/notify-service.js";
 
 const VALID_EVENTS: HookEvent[] = ["install", "remove", "update", "health-fail"];
 
@@ -75,11 +75,32 @@ const removeCmd = defineCommand({
   },
 });
 
+export function buildNotifyListJson(hooks: NotifyHook[]): {
+  count: number;
+  hooks: Array<{ index: number; event: HookEvent; type: HookType; target: string }>;
+} {
+  return {
+    count: hooks.length,
+    hooks: hooks.map((h, index) => ({
+      index,
+      event: h.event,
+      type: h.type,
+      target: h.target,
+    })),
+  };
+}
+
 const listCmd = defineCommand({
   meta: { name: "list", description: "List all configured hooks" },
-  args: {},
-  run() {
+  args: {
+    json: { type: "boolean", description: "Output as JSON", default: false },
+  },
+  run({ args }) {
     const hooks = listHooks();
+    if (args.json) {
+      console.log(JSON.stringify(buildNotifyListJson(hooks), null, 2));
+      return;
+    }
     if (hooks.length === 0) {
       console.log(
         pc.dim(

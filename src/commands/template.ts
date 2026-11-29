@@ -68,11 +68,42 @@ const applyCmd = defineCommand({
   },
 });
 
+export interface TemplateListEntry {
+  name: string;
+  description: string;
+  serverCount: number;
+  servers: string[];
+}
+
+export function buildTemplateListJson(
+  templates: Array<{ name: string; description?: string; servers?: Array<{ name: string }> }>,
+): { count: number; templates: TemplateListEntry[] } {
+  return {
+    count: templates.length,
+    templates: templates.map((t) => ({
+      name: t.name,
+      description: t.description ?? "",
+      serverCount: t.servers?.length ?? 0,
+      servers: (t.servers ?? []).map((s) => s.name),
+    })),
+  };
+}
+
 const listCmd = defineCommand({
   meta: { name: "list", description: "List all saved templates" },
-  args: {},
-  run() {
+  args: {
+    json: { type: "boolean", description: "Output as JSON", default: false },
+  },
+  run({ args }) {
     const names = listTemplates();
+    if (args.json) {
+      const loaded = names.map((name) => {
+        const tmpl = loadTemplate(name);
+        return tmpl ?? { name, description: "", servers: [] };
+      });
+      console.log(JSON.stringify(buildTemplateListJson(loaded), null, 2));
+      return;
+    }
     if (names.length === 0) {
       console.log(pc.dim("\n  No templates saved. Use `mcpman template save <name>`.\n"));
       return;

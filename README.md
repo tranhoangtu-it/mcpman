@@ -129,14 +129,14 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `config` | Manage mcpman CLI configuration (`set`, `get`, `list`, `reset`) |
 | `profiles` | Manage named server configuration profiles |
 | `group` | Manage named server groups (`add`, `rm`, `list`, `delete`, `install`, `run`, `--json`) |
-| `template` | Manage install templates (`save`, `apply`, `list`, `delete`) |
+| `template` | Manage install templates (`save`, `apply`, `list`, `delete`, `--json`) |
 | `alias` | Manage command aliases (`add`, `remove`, `list`, `--json`) |
 | `team` | Manage shared MCP configurations for teams (`init`, `add`, `remove`, `sync`, `share`, `audit`, `list`) |
 | `skill` | Manage skills: install from a JSON spec or npm package, list, remove, sync rules to clients, export |
 | `agent` | Manage agent/mode definitions and sync them across supported clients (`sync`, `list`, `export`) |
 | `plugin` | Manage mcpman plugins for custom registries (`add`, `remove`, `list`) |
 | `registry` | Manage custom registry URLs |
-| `notify` | Manage event webhooks and shell hooks (`add`, `remove`, `list`, `test`) |
+| `notify` | Manage event webhooks and shell hooks (`add`, `remove`, `list`, `test`, `--json`) |
 | `export` | Export mcpman config, lockfile, vault, and plugins to a portable JSON file (`--stdout`, `--json`) |
 | `import` | Import mcpman config, lockfile, vault, and plugins from an export file (`--dry-run`, `--yes`, `--json`) |
 | `replay` | Replay a previous mcpman command from history |
