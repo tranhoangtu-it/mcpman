@@ -7,9 +7,12 @@ import type { AgentSpec } from "../../core/skill-types.js";
 import type { FormatOutput } from "./claude-code-agent-format.js";
 
 /**
- * Formats agent specs into VS Code Copilot .github/agents/{name}.agent.md files.
+ * Shared frontmatter agent formatter used by VS Code Copilot, Cursor, and Windsurf adapters.
  */
-export function formatAgents(agents: AgentSpec[]): FormatOutput[] {
+export function formatFrontmatterAgents(
+  agents: AgentSpec[],
+  buildFilename: (name: string) => string,
+): FormatOutput[] {
   return agents.map((agent) => {
     const frontmatter: string[] = ["---", `name: ${agent.name}`];
     if (agent.description) {
@@ -27,8 +30,15 @@ export function formatAgents(agents: AgentSpec[]): FormatOutput[] {
 
     const content = [frontmatter.join("\n"), "", ...bodyParts, ""].join("\n");
     return {
-      filename: `.github/agents/${agent.name}.agent.md`,
+      filename: buildFilename(agent.name),
       content,
     };
   });
+}
+
+/**
+ * Formats agent specs into VS Code Copilot .github/agents/{name}.agent.md files.
+ */
+export function formatAgents(agents: AgentSpec[]): FormatOutput[] {
+  return formatFrontmatterAgents(agents, (name) => `.github/agents/${name}.agent.md`);
 }

@@ -60,7 +60,7 @@ describe("syncAgentsToClient()", () => {
 
   it("throws when clientType has no agent format adapter", () => {
     const agents = [makeAgent()];
-    expect(() => syncAgentsToClient("cursor", agents, tmpDir)).toThrow(
+    expect(() => syncAgentsToClient("zed", agents, tmpDir)).toThrow(
       /No agent format adapter available for client/,
     );
   });

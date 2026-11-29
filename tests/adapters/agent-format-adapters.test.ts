@@ -11,11 +11,13 @@ import {
   getAgentFormatAdapter,
 } from "../../src/adapters/agent-format-registry.js";
 import { formatAgents as claudeCodeFormatAgents } from "../../src/adapters/formats/claude-code-agent-format.js";
-import { formatAgents as rooCodeFormatAgents } from "../../src/adapters/formats/roo-code-agent-format.js";
 import { formatAgents as codexFormatAgents } from "../../src/adapters/formats/codex-agent-format.js";
+import { formatAgents as cursorFormatAgents } from "../../src/adapters/formats/cursor-agent-format.js";
 import { formatAgents as geminiCliFormatAgents } from "../../src/adapters/formats/gemini-cli-agent-format.js";
 import { formatAgents as opencodeFormatAgents } from "../../src/adapters/formats/opencode-agent-format.js";
+import { formatAgents as rooCodeFormatAgents } from "../../src/adapters/formats/roo-code-agent-format.js";
 import { formatAgents as vscodeFormatAgents } from "../../src/adapters/formats/vscode-agent-format.js";
+import { formatAgents as windsurfFormatAgents } from "../../src/adapters/formats/windsurf-agent-format.js";
 import type { AgentSpec } from "../../src/core/skill-types.js";
 
 // ── Shared fixtures ────────────────────────────────────────────────────────
@@ -522,5 +524,39 @@ describe("formatAgents - opencode", () => {
     expect(outputs[0].content).toContain("model: anthropic/claude-sonnet-4-5");
     expect(outputs[0].content).toContain("Audit pull requests.");
     expect(outputs[0].content.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("formatAgents - cursor & windsurf", () => {
+  it("registers cursor and windsurf in the agent format registry", () => {
+    expect(clientSupportsAgents("cursor")).toBe(true);
+    expect(getAgentFormatAdapter("cursor")).not.toBeNull();
+    expect(clientSupportsAgents("windsurf")).toBe(true);
+    expect(getAgentFormatAdapter("windsurf")).not.toBeNull();
+  });
+
+  it("generates .cursor/agents/{name}.md and .windsurf/workflows/{name}.md files", () => {
+    const agent = makeAgent({
+      name: "refactorer",
+      description: "Focused refactor specialist",
+      tools: ["readFile", "editFile"],
+      role: "Refactor safely.",
+      instructions: "Preserve public behavior.",
+    });
+
+    const [cursorOut] = cursorFormatAgents([agent]);
+    expect(cursorOut.filename).toBe(".cursor/agents/refactorer.md");
+    expect(cursorOut.content).toContain("name: refactorer");
+    expect(cursorOut.content).toContain("description: Focused refactor specialist");
+    expect(cursorOut.content).toContain("tools: [readFile, editFile]");
+    expect(cursorOut.content).toContain("Refactor safely.");
+    expect(cursorOut.content).toContain("Preserve public behavior.");
+    expect(cursorOut.content.endsWith("\n")).toBe(true);
+
+    const [windsurfOut] = windsurfFormatAgents([agent]);
+    expect(windsurfOut.filename).toBe(".windsurf/workflows/refactorer.md");
+    expect(windsurfOut.content).toContain("name: refactorer");
+    expect(windsurfOut.content).toContain("tools: [readFile, editFile]");
+    expect(windsurfOut.content.endsWith("\n")).toBe(true);
   });
 });

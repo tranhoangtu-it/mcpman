@@ -4,6 +4,12 @@ import { createSpinner } from "nanospinner";
 import pc from "picocolors";
 import type { ClientHandler } from "../clients/types.js";
 import { readLockfile } from "../core/lockfile.js";
+import {
+  exceedsFailThreshold,
+  formatAuditSarif,
+  parseFailSeverity,
+} from "../core/sarif-reporter.js";
+import type { FailSeverity } from "../core/sarif-reporter.js";
 import { scanAllServers, scanServer } from "../core/security-scanner.js";
 import type { SecurityReport } from "../core/security-scanner.js";
 import { applyServerUpdate } from "../core/server-updater.js";
@@ -99,6 +105,15 @@ export default defineCommand({
       description: "Output results as JSON",
       default: false,
     },
+    sarif: {
+      type: "boolean",
+      description: "Output SARIF 2.1.0 report for CI code scanning",
+      default: false,
+    },
+    failOn: {
+      type: "string",
+      description: "Exit 1 if any finding meets severity threshold (low|medium|high|critical)",
+    },
     fix: {
       type: "boolean",
       description: "Apply updates to fix vulnerable packages",
@@ -111,10 +126,28 @@ export default defineCommand({
     },
   },
   async run({ args }) {
+    let failThreshold: FailSeverity | null = null;
+    if (args.failOn) {
+      try {
+        failThreshold = parseFailSeverity(args.failOn);
+      } catch (err) {
+        console.error(pc.red(err instanceof Error ? err.message : String(err)));
+        process.exit(1);
+      }
+    }
+
     const lockfile = readLockfile();
     const { servers } = lockfile;
 
     if (Object.keys(servers).length === 0) {
+      if (args.sarif) {
+        console.log(JSON.stringify(formatAuditSarif([]), null, 2));
+        return;
+      }
+      if (args.json) {
+        console.log("[]");
+        return;
+      }
       console.log(
         pc.dim("\n  No MCP servers installed. Run mcpman install <server> to get started.\n"),
       );
@@ -148,8 +181,19 @@ export default defineCommand({
 
     spinner.success({ text: `Scanned ${reports.length} server(s)` });
 
+    if (args.sarif) {
+      console.log(JSON.stringify(formatAuditSarif(reports), null, 2));
+      if (failThreshold && exceedsFailThreshold(reports, failThreshold)) {
+        process.exit(1);
+      }
+      return;
+    }
+
     if (args.json) {
       console.log(JSON.stringify(reports, null, 2));
+      if (failThreshold && exceedsFailThreshold(reports, failThreshold)) {
+        process.exit(1);
+      }
       return;
     }
 
@@ -180,6 +224,10 @@ export default defineCommand({
     // --fix: auto-update vulnerable npm servers
     if (args.fix) {
       await runAuditFix(reports, lockfile.servers, args.yes);
+    }
+
+    if (failThreshold && exceedsFailThreshold(reports, failThreshold)) {
+      process.exit(1);
     }
   },
 });

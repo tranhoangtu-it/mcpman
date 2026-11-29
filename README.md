@@ -64,11 +64,11 @@ mcpman install
 - **Lockfile.** `mcpman init` creates `mcpman.lock`. `mcpman install` with no arguments restores from it, and `rollback` restores a previous snapshot.
 - **Drift detection.** `mcpman sync` shows a diff table of what is missing or extra in each client, with `--dry-run`, `--remove`, and `--source <client>` to use one client as the source of truth.
 - **Secrets vault.** `mcpman secrets` stores encrypted secrets, and `mcpman run` starts a server with the secrets injected.
-- **Diagnostics.** `doctor`, `status`, `health`, `test`, `bench` (JSON-RPC initialize latency), and `audit` (security vulnerabilities and trust scores).
+- **Diagnostics.** `doctor`, `status`, `health`, `test`, `bench` (JSON-RPC initialize latency), and `audit` (security vulnerabilities, trust scores, `--sarif` CI output, and `--fail-on` severity gate).
 - **Version control.** `outdated`, `update`, `pin`, and `rollback`.
 - **Team sharing.** `mcpman team` manages a shared config in `.mcpman/team.json`.
 - **Runs as an MCP server itself.** `mcpman serve` exposes mcpman over stdio for AI agents.
-- **Extras.** Embedded web dashboard (`dashboard`), plugins for custom registries (`plugin`), skills and agent-config sync (`skill`, `agent`, covering all 10 file-based clients incl. `GEMINI.md` / `.gemini/agents/*.md` for Gemini CLI, `.github/instructions/*.instructions.md` / `.github/agents/*.agent.md` for VS Code Copilot, `AGENTS.md` / `.opencode/agent/*.md` for OpenCode, `.continue/rules/*.md` for Continue, and `.rules` for Zed), shell completions for bash, zsh and fish.
+- **Extras.** Embedded web dashboard (`dashboard`), plugins for custom registries (`plugin`), skills and agent-config sync (`skill`, `agent`, covering all 10 file-based rule clients and 8 native agent clients incl. `.cursor/agents/*.md` for Cursor, `.windsurf/workflows/*.md` for Windsurf, `GEMINI.md` / `.gemini/agents/*.md` for Gemini CLI, `.github/instructions/*.instructions.md` / `.github/agents/*.agent.md` for VS Code Copilot, `AGENTS.md` / `.opencode/agent/*.md` for OpenCode, `.continue/rules/*.md` for Continue, and `.rules` for Zed), shell completions for bash, zsh and fish.
 
 ## Supported clients
 
