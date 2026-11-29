@@ -9,7 +9,52 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import { defineCommand } from "citty";
 import pc from "picocolors";
-import { type ExportBundle, importBundle, validateBundle } from "../core/export-import-service.js";
+import {
+  type ExportBundle,
+  type ImportSummary,
+  importBundle,
+  validateBundle,
+} from "../core/export-import-service.js";
+
+export interface ImportCommandReport {
+  file: string;
+  dryRun: boolean;
+  sourceVersion: string;
+  exportedAt: string;
+  configKeys: number;
+  servers: number;
+  vaultIncluded: boolean;
+  plugins: number;
+  applied?: ImportSummary;
+}
+
+export function buildImportReport(
+  filePath: string,
+  bundle: ExportBundle,
+  dryRun: boolean,
+  applied?: ImportSummary,
+): ImportCommandReport {
+  return {
+    file: filePath,
+    dryRun,
+    sourceVersion: bundle.mcpmanVersion,
+    exportedAt: bundle.exportedAt,
+    configKeys: Object.keys(bundle.config).length,
+    servers: Object.keys(bundle.lockfile.servers).length,
+    vaultIncluded: Boolean(bundle.vault),
+    plugins: bundle.plugins?.length ?? 0,
+    ...(applied ? { applied } : {}),
+  };
+}
+
+function failImport(message: string, asJson: boolean): never {
+  if (asJson) {
+    console.log(JSON.stringify({ error: message }, null, 2));
+  } else {
+    console.error(`${pc.red("✗")} ${message}`);
+  }
+  return process.exit(1);
+}
 
 export default defineCommand({
   meta: {
@@ -32,57 +77,63 @@ export default defineCommand({
       description: "Preview import without applying changes",
       default: false,
     },
+    json: {
+      type: "boolean",
+      description: "Output import report or errors as JSON",
+      default: false,
+    },
   },
   async run({ args }) {
+    const asJson = Boolean(args.json);
     const filePath = path.resolve(args.file as string);
 
-    // Validate file exists
     if (!fs.existsSync(filePath)) {
-      console.error(`${pc.red("✗")} File not found: ${filePath}`);
-      process.exit(1);
+      failImport(`File not found: ${filePath}`, asJson);
     }
 
-    // Parse JSON
     let raw: unknown;
     try {
       raw = JSON.parse(fs.readFileSync(filePath, "utf-8"));
     } catch {
-      console.error(`${pc.red("✗")} Invalid JSON in ${filePath}`);
-      process.exit(1);
+      failImport(`Invalid JSON in ${filePath}`, asJson);
     }
 
-    // Validate bundle structure
     const error = validateBundle(raw);
     if (error) {
-      console.error(`${pc.red("✗")} Invalid export bundle: ${error}`);
-      process.exit(1);
+      failImport(`Invalid export bundle: ${error}`, asJson);
     }
 
     const bundle = raw as ExportBundle;
-    const serverCount = Object.keys(bundle.lockfile.servers).length;
-    const configKeys = Object.keys(bundle.config).length;
-    const pluginCount = bundle.plugins?.length ?? 0;
-    const hasVault = !!bundle.vault;
-    const isDryRun = !!args["dry-run"];
+    const isDryRun = Boolean(args["dry-run"]);
+    const baseReport = buildImportReport(filePath, bundle, isDryRun);
 
-    // Show summary
-    console.log("");
-    console.log(pc.bold("Import summary:"));
-    console.log(pc.dim(`  Source version: mcpman ${bundle.mcpmanVersion}`));
-    console.log(pc.dim(`  Exported at: ${bundle.exportedAt}`));
-    console.log(`  Config keys: ${pc.cyan(String(configKeys))}`);
-    console.log(`  Servers: ${pc.cyan(String(serverCount))}`);
-    console.log(`  Vault: ${hasVault ? pc.green("included") : pc.dim("not included")}`);
-    console.log(`  Plugins: ${pc.cyan(String(pluginCount))}`);
-    console.log("");
+    if (!asJson) {
+      console.log("");
+      console.log(pc.bold("Import summary:"));
+      console.log(pc.dim(`  Source version: mcpman ${baseReport.sourceVersion}`));
+      console.log(pc.dim(`  Exported at: ${baseReport.exportedAt}`));
+      console.log(`  Config keys: ${pc.cyan(String(baseReport.configKeys))}`);
+      console.log(`  Servers: ${pc.cyan(String(baseReport.servers))}`);
+      console.log(
+        `  Vault: ${baseReport.vaultIncluded ? pc.green("included") : pc.dim("not included")}`,
+      );
+      console.log(`  Plugins: ${pc.cyan(String(baseReport.plugins))}`);
+      console.log("");
+    }
 
     if (isDryRun) {
-      console.log(pc.yellow("  [dry-run] No changes applied."));
+      if (asJson) {
+        console.log(JSON.stringify(baseReport, null, 2));
+      } else {
+        console.log(pc.yellow("  [dry-run] No changes applied."));
+      }
       return;
     }
 
-    // Confirm unless --yes
     if (!args.yes) {
+      if (asJson) {
+        failImport("Pass --yes alongside --json when applying an import", true);
+      }
       const confirmed = await p.confirm({
         message: "This will overwrite existing config and lockfile. Continue?",
         initialValue: false,
@@ -94,8 +145,11 @@ export default defineCommand({
       }
     }
 
-    // Apply import
     const summary = importBundle(bundle, { dryRun: false });
+    if (asJson) {
+      console.log(JSON.stringify(buildImportReport(filePath, bundle, false, summary), null, 2));
+      return;
+    }
 
     console.log(`${pc.green("✓")} Import complete`);
     console.log(pc.dim(`  Config keys restored: ${summary.configKeys}`));
