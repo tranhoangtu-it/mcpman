@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { failInfo } from "../../src/commands/info.js";
 import { formatSearchJson } from "../../src/commands/search.js";
-import { hasDeadServers } from "../../src/commands/status.js";
+import {
+  formatStatusMarkdown,
+  hasDeadServers,
+  summarizeServerStatuses,
+} from "../../src/commands/status.js";
 
 describe("info, search, and status command helpers", () => {
   it("failInfo emits JSON error in --json mode and exits 1", () => {
@@ -60,5 +64,33 @@ describe("info, search, and status command helpers", () => {
       hasDeadServers([{ name: "a", alive: true, responseTimeMs: 10 }]),
     ).toBe(false);
     expect(hasDeadServers([])).toBe(false);
+  });
+
+  it("summarizeServerStatuses and formatStatusMarkdown render Markdown status reports", () => {
+    const sample = [
+      { name: "alpha|edge", alive: true, responseTimeMs: 18 },
+      { name: "beta", alive: false, responseTimeMs: null, error: "spawn|enoent\nmissing" },
+    ];
+
+    expect(summarizeServerStatuses(sample)).toEqual({
+      totalChecked: 2,
+      alive: 1,
+      dead: 1,
+    });
+
+    const fullMd = formatStatusMarkdown(sample);
+    expect(fullMd).toContain("## mcpman Status Report");
+    expect(fullMd).toContain("- **Servers Checked:** `2`");
+    expect(fullMd).toContain("- **Alive:** `1`");
+    expect(fullMd).toContain("- **Dead:** `1`");
+    expect(fullMd).toContain("| `alpha\\|edge` | `alive` | `18ms` | — |");
+    expect(fullMd).toContain("| `beta` | `dead` | — | spawn\\|enoent missing |");
+
+    const summaryMd = formatStatusMarkdown(sample, { summaryOnly: true });
+    expect(summaryMd).toContain("## mcpman Status Report");
+    expect(summaryMd).not.toContain("| Server | Status |");
+
+    const emptyMd = formatStatusMarkdown([]);
+    expect(emptyMd).toContain("No MCP servers installed or matching the current filter.");
   });
 });
