@@ -7,6 +7,8 @@
  * and picocolors for colour-coded status indicators.
  */
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { defineCommand } from "citty";
 import { createSpinner } from "nanospinner";
 import pc from "picocolors";
@@ -70,6 +72,62 @@ export function summarizeHealth(results: HealthResult[]): HealthSummary {
     unhealthy: results.filter((r) => r.status === "unhealthy").length,
     unknown: results.filter((r) => r.status === "unknown").length,
   };
+}
+
+function escapeMarkdownCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\r", "").replaceAll("\n", " ");
+}
+
+/**
+ * Formats server health check results as a GitHub-Flavored Markdown report.
+ */
+export function formatHealthMarkdown(
+  results: HealthResult[],
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const summary = summarizeHealth(results);
+  const lines: string[] = [
+    "## mcpman Health Report",
+    "",
+    `- **Servers Checked:** \`${summary.total}\``,
+    `- **Healthy:** \`${summary.healthy}\``,
+    `- **Unhealthy:** \`${summary.unhealthy}\``,
+    `- **Unknown:** \`${summary.unknown}\``,
+    "",
+  ];
+
+  if (options.summaryOnly) {
+    return lines.join("\n");
+  }
+
+  if (results.length === 0) {
+    lines.push("No MCP servers installed or matching the current filter.", "");
+    return lines.join("\n");
+  }
+
+  lines.push("| Server | Status | Checks Passed | Details |");
+  lines.push("|---|---|---|---|");
+  for (const r of results) {
+    const activeChecks = r.checks.filter((c) => !c.skipped);
+    const passedCount = activeChecks.filter((c) => c.passed).length;
+    const checksPassed = `${passedCount}/${activeChecks.length}`;
+    const details =
+      r.checks.length > 0
+        ? r.checks
+            .map((c) => `${escapeMarkdownCell(c.name)}: ${escapeMarkdownCell(c.message)}`)
+            .join("; ")
+        : "—";
+    lines.push(
+      `| \`${escapeMarkdownCell(r.serverName)}\` | \`${r.status}\` | \`${checksPassed}\` | ${details} |`,
+    );
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+function writeHealthOutputFile(outputPath: string, content: string): void {
+  mkdirSync(dirname(resolve(outputPath)), { recursive: true });
+  writeFileSync(outputPath, `${content}\n`, "utf-8");
 }
 
 function printSummaryLine(results: HealthResult[]): void {
@@ -156,6 +214,21 @@ export default defineCommand({
       description: "Output results as JSON",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output Markdown health report",
+      default: false,
+    },
+    output: {
+      type: "string",
+      description: "Write --json, --markdown, or summary report to file",
+      alias: "o",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only summary counts",
+      default: false,
+    },
     "exit-code": {
       type: "boolean",
       description: "Exit with code 1 when any server is unhealthy (including with --json)",
@@ -169,8 +242,18 @@ export default defineCommand({
   },
   async run({ args }) {
     const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath = (args.output as string | undefined)?.trim();
     const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const onlyUnhealthy = Boolean(args.unhealthy);
+
+    if (asJson && asMarkdown) {
+      console.error(pc.red("Options --json and --markdown cannot be used together."));
+      process.exit(1);
+    }
 
     let concurrency: number;
     try {
@@ -186,7 +269,7 @@ export default defineCommand({
     }
 
     const label = args.server ? `Checking ${args.server}...` : "Checking all servers...";
-    const spinner = asJson ? null : createSpinner(label).start();
+    const spinner = asJson || asMarkdown ? null : createSpinner(label).start();
 
     // Fetch installed servers from client configs
     let servers = await getInstalledServers();
@@ -211,7 +294,34 @@ export default defineCommand({
 
     if (servers.length === 0) {
       if (asJson) {
-        console.log("[]");
+        const payload = summaryOnly ? JSON.stringify(summarizeHealth([]), null, 2) : "[]";
+        if (outputPath) {
+          writeHealthOutputFile(outputPath, payload);
+          console.log(pc.green(`✓ Health report written to ${outputPath}`));
+        } else {
+          console.log(payload);
+        }
+        return;
+      }
+      if (asMarkdown) {
+        const markdown = formatHealthMarkdown([], { summaryOnly });
+        if (outputPath) {
+          writeHealthOutputFile(outputPath, markdown);
+          console.log(pc.green(`✓ Health report written to ${outputPath}`));
+        } else {
+          console.log(markdown);
+        }
+        return;
+      }
+      if (summaryOnly) {
+        spinner?.stop();
+        const line = "Summary: 0/0 healthy, 0 down, 0 unknown";
+        if (outputPath) {
+          writeHealthOutputFile(outputPath, line);
+          console.log(pc.green(`✓ Health report written to ${outputPath}`));
+        } else {
+          console.log(line);
+        }
         return;
       }
       spinner?.warn({ text: "No MCP servers installed." });
@@ -245,11 +355,53 @@ export default defineCommand({
     spinner?.success({ text: `Checked ${results.length} server(s)` });
 
     if (asJson) {
-      console.log(JSON.stringify(display, null, 2));
+      const payload = summaryOnly
+        ? JSON.stringify(summarizeHealth(display), null, 2)
+        : JSON.stringify(display, null, 2);
+      if (outputPath) {
+        writeHealthOutputFile(outputPath, payload);
+        console.log(pc.green(`✓ Health report written to ${outputPath}`));
+      } else {
+        console.log(payload);
+      }
       if (exitCodeFlag && unhealthyCount > 0) {
         process.exit(1);
       }
       return;
+    }
+
+    if (asMarkdown) {
+      const markdown = formatHealthMarkdown(display, { summaryOnly });
+      if (outputPath) {
+        writeHealthOutputFile(outputPath, markdown);
+        console.log(pc.green(`✓ Health report written to ${outputPath}`));
+      } else {
+        console.log(markdown);
+      }
+      if (exitCodeFlag && unhealthyCount > 0) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    if (summaryOnly) {
+      const s = summarizeHealth(display);
+      const line = `Summary: ${s.healthy}/${s.total} healthy, ${s.unhealthy} down, ${s.unknown} unknown`;
+      if (outputPath) {
+        writeHealthOutputFile(outputPath, line);
+        console.log(pc.green(`✓ Health report written to ${outputPath}`));
+      } else {
+        console.log(line);
+      }
+      if ((exitCodeFlag || !outputPath) && unhealthyCount > 0) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    if (outputPath) {
+      writeHealthOutputFile(outputPath, formatHealthMarkdown(display));
+      console.log(pc.green(`✓ Health report written to ${outputPath}`));
     }
 
     if (display.length > 0) {

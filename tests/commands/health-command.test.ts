@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { summarizeHealth } from "../../src/commands/health.js";
+import { formatHealthMarkdown, summarizeHealth } from "../../src/commands/health.js";
 import type { HealthResult, HealthStatus } from "../../src/core/health-checker.js";
 import type { InstalledServer } from "../../src/core/server-inventory.js";
 
@@ -183,5 +183,59 @@ describe("health — summary counts", () => {
         { serverName: "d", status: "unknown", checks: [] },
       ]),
     ).toEqual({ total: 4, healthy: 2, unhealthy: 1, unknown: 1 });
+  });
+});
+
+describe("health — formatHealthMarkdown", () => {
+  it("formats full table escaping pipes/newlines and excluding skipped checks", () => {
+    const md = formatHealthMarkdown([
+      {
+        serverName: "alpha|one",
+        status: "healthy",
+        checks: [
+          { name: "config", passed: true, message: "valid\npath" },
+          { name: "process", passed: false, skipped: true, message: "skipped|stdio" },
+        ],
+      },
+      {
+        serverName: "beta",
+        status: "unhealthy",
+        checks: [{ name: "ping", passed: false, message: "timeout | 500ms" }],
+      },
+      {
+        serverName: "gamma",
+        status: "unknown",
+        checks: [],
+      },
+    ]);
+
+    expect(md).toContain("## mcpman Health Report");
+    expect(md).toContain("- **Servers Checked:** `3`");
+    expect(md).toContain("- **Healthy:** `1`");
+    expect(md).toContain("- **Unhealthy:** `1`");
+    expect(md).toContain("- **Unknown:** `1`");
+    expect(md).toContain("| Server | Status | Checks Passed | Details |");
+    expect(md).toContain(
+      "| `alpha\\|one` | `healthy` | `1/1` | config: valid path; process: skipped\\|stdio |",
+    );
+    expect(md).toContain("| `beta` | `unhealthy` | `0/1` | ping: timeout \\| 500ms |");
+    expect(md).toContain("| `gamma` | `unknown` | `0/0` | — |");
+  });
+
+  it("supports summaryOnly mode without table", () => {
+    const md = formatHealthMarkdown(
+      [makeHealthResult("a", "healthy"), makeHealthResult("b", "unhealthy")],
+      { summaryOnly: true },
+    );
+
+    expect(md).toContain("## mcpman Health Report");
+    expect(md).toContain("- **Servers Checked:** `2`");
+    expect(md).not.toContain("| Server |");
+  });
+
+  it("renders helpful message when results are empty", () => {
+    const md = formatHealthMarkdown([]);
+    expect(md).toContain("- **Servers Checked:** `0`");
+    expect(md).toContain("No MCP servers installed or matching the current filter.");
   });
 });
