@@ -6,6 +6,7 @@ import { readLockfile, resolveLockfilePath } from "../core/lockfile.js";
 import { applyServerUpdate } from "../core/server-updater.js";
 import { writeUpdateCache } from "../core/update-notifier.js";
 import { type UpdateInfo, checkAllVersions } from "../core/version-checker.js";
+import { parseDoctorExcludeList } from "./doctor.js";
 
 async function loadClients(): Promise<ClientHandler[]> {
   try {
@@ -40,8 +41,17 @@ function printTable(updates: UpdateInfo[]): void {
   console.log();
 }
 
-export function filterUpdateEntries(updates: UpdateInfo[], onlyOutdated: boolean): UpdateInfo[] {
-  return onlyOutdated ? updates.filter((u) => u.hasUpdate) : updates;
+export function filterUpdateEntries(
+  updates: UpdateInfo[],
+  onlyOutdated: boolean,
+  exclude: string[] = [],
+): UpdateInfo[] {
+  const excludedSet = new Set(exclude.map((name) => name.trim().toLowerCase()).filter(Boolean));
+  return updates.filter((u) => {
+    if (excludedSet.has(u.server.toLowerCase())) return false;
+    if (onlyOutdated && !u.hasUpdate) return false;
+    return true;
+  });
 }
 
 export function shouldFailUpdateCheck(updates: UpdateInfo[], exitCode: boolean): boolean {
@@ -58,6 +68,10 @@ export default defineCommand({
       type: "positional",
       description: "Server name to update (omit to update all)",
       required: false,
+    },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names to exclude from update checks",
     },
     check: {
       type: "boolean",
@@ -94,18 +108,25 @@ export default defineCommand({
     const lockfile = readLockfile();
     const servers = lockfile.servers;
 
-    // Filter to single server if specified
-    const targetEntries = args.server
-      ? Object.entries(servers).filter(([name]) => name === args.server)
-      : Object.entries(servers);
+    // Filter to single server if specified, applying --exclude list
+    const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
+    const excludeSet = new Set(excludeList.map((name) => name.toLowerCase()));
+    const targetEntries = (
+      args.server
+        ? Object.entries(servers).filter(([name]) => name === args.server)
+        : Object.entries(servers)
+    ).filter(([name]) => !excludeSet.has(name.toLowerCase()));
 
     if (targetEntries.length === 0) {
-      const msg = args.server
-        ? `Server '${args.server}' not found in lockfile.`
-        : "No servers installed. Run mcpman install <server> first.";
+      const msg =
+        Object.keys(servers).length === 0
+          ? "No servers installed. Run mcpman install <server> first."
+          : args.server
+            ? `Server '${args.server}' not found or excluded.`
+            : "No servers remain after applying --exclude.";
       if (asJson) {
         console.log(JSON.stringify({ error: msg }, null, 2));
-      } else if (args.server) {
+      } else if (args.server || excludeList.length > 0) {
         console.error(msg);
       } else {
         console.log(msg);
@@ -136,7 +157,7 @@ export default defineCommand({
     }
     spinner?.stop(`Checked ${updates.length} server(s)`);
 
-    const visibleUpdates = filterUpdateEntries(updates, onlyOutdated);
+    const visibleUpdates = filterUpdateEntries(updates, onlyOutdated, excludeList);
 
     // JSON output mode
     if (asJson) {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { filterUpdateEntries } from "../src/commands/update.js";
 import { compareVersions, checkVersion, checkAllVersions } from "../src/core/version-checker.js";
 import {
   readUpdateCache,
@@ -275,5 +276,43 @@ describe("update-notifier cache", () => {
       expect(read.updates).toHaveLength(1);
       expect(read.updates[0].server).toBe("test-server");
     }
+  });
+});
+
+describe("filterUpdateEntries", () => {
+  it("excludes servers case-insensitively and combines with onlyOutdated", () => {
+    const sample = [
+      {
+        server: "legacy-srv",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: true,
+        updateType: "major" as const,
+      },
+      {
+        server: "active-srv",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "1.1.0",
+        hasUpdate: true,
+        updateType: "minor" as const,
+      },
+      {
+        server: "clean-srv",
+        source: "npm" as const,
+        currentVersion: "3.0.0",
+        latestVersion: "3.0.0",
+        hasUpdate: false,
+        updateType: "none" as const,
+      },
+    ];
+
+    expect(
+      filterUpdateEntries(sample, false, [" LEGACY-SRV ", ""]).map((u) => u.server),
+    ).toEqual(["active-srv", "clean-srv"]);
+    expect(
+      filterUpdateEntries(sample, true, ["legacy-srv"]).map((u) => u.server),
+    ).toEqual(["active-srv"]);
   });
 });
