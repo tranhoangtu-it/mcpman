@@ -164,6 +164,12 @@ describe("why and doctor command helpers", () => {
     const healthyOnly = filterServerStatuses(sample, { exclude: ["memory", "postgres"] });
     expect(hasDeadServers(healthyOnly)).toBe(false);
     expect(filterServerStatuses(healthyOnly, { onlyDead: true })).toEqual([]);
+
+    const aliveOnly = filterServerStatuses(sample, { onlyAlive: true });
+    expect(aliveOnly.map((s) => s.name)).toEqual(["github"]);
+    expect(() => filterServerStatuses(sample, { onlyDead: true, onlyAlive: true })).toThrow(
+      /--only-alive and --only-dead/,
+    );
   });
 
   it("health command exposes --exclude and pairs cleanly with filterDoctorServers and summarizeHealth", () => {

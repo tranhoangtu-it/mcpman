@@ -46,13 +46,17 @@ export function hasDeadServers(statuses: ServerStatus[]): boolean {
 
 export function filterServerStatuses(
   statuses: ServerStatus[],
-  options: { exclude?: string[]; onlyDead?: boolean } = {},
+  options: { exclude?: string[]; onlyDead?: boolean; onlyAlive?: boolean } = {},
 ): ServerStatus[] {
+  if (options.onlyDead && options.onlyAlive) {
+    throw new Error("--only-alive and --only-dead cannot be used together.");
+  }
   const excludeSet =
     options.exclude && options.exclude.length > 0 ? new Set(options.exclude) : undefined;
   return statuses.filter((s) => {
     if (excludeSet?.has(s.name)) return false;
     if (options.onlyDead && s.alive) return false;
+    if (options.onlyAlive && !s.alive) return false;
     return true;
   });
 }
@@ -78,6 +82,11 @@ export default defineCommand({
       description: "Show only dead/unreachable servers in output",
       default: false,
     },
+    "only-alive": {
+      type: "boolean",
+      description: "Show only alive/reachable servers in output",
+      default: false,
+    },
     "exit-code": {
       type: "boolean",
       description: "Exit with code 1 if any server is dead",
@@ -93,6 +102,16 @@ export default defineCommand({
     const asJson = Boolean(args.json);
     const exitCode = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const onlyDead = Boolean(args["only-dead"] ?? (args as Record<string, unknown>).onlyDead);
+    const onlyAlive = Boolean(args["only-alive"] ?? (args as Record<string, unknown>).onlyAlive);
+    if (onlyDead && onlyAlive) {
+      const msg = "--only-alive and --only-dead cannot be used together.";
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else {
+        console.error(pc.red(msg));
+      }
+      process.exit(1);
+    }
     const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
     const label = args.server ? `Probing ${args.server}...` : "Probing all servers...";
     const spinner = asJson ? null : createSpinner(label).start();
@@ -113,7 +132,7 @@ export default defineCommand({
     }
 
     spinner?.success({ text: `Checked ${statuses.length} server(s)` });
-    const visibleStatuses = filterServerStatuses(statuses, { onlyDead });
+    const visibleStatuses = filterServerStatuses(statuses, { onlyDead, onlyAlive });
 
     if (asJson) {
       console.log(formatStatusJson(visibleStatuses));
@@ -133,6 +152,8 @@ export default defineCommand({
       printTable(visibleStatuses);
     } else if (onlyDead) {
       console.log(pc.green("  All checked servers are alive."));
+    } else if (onlyAlive) {
+      console.log(pc.yellow("  No checked servers are alive."));
     }
 
     const alive = statuses.filter((s) => s.alive).length;
