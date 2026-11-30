@@ -37,6 +37,13 @@ export function summarizeValidation(results: ValidationResult[]): {
   };
 }
 
+export function filterValidationResults(
+  results: ValidationResult[],
+  onlyFailed: boolean,
+): ValidationResult[] {
+  return onlyFailed ? results.filter((r) => !r.valid) : results;
+}
+
 // ── Command ────────────────────────────────────────────────────────────────────
 
 export default defineCommand({
@@ -55,6 +62,11 @@ export default defineCommand({
       description: "Validate only mcpman.lock without checking AI client configs",
       default: false,
     },
+    "only-failed": {
+      type: "boolean",
+      description: "Show only failed validation entries",
+      default: false,
+    },
     json: {
       type: "boolean",
       description: "Output results as JSON",
@@ -66,6 +78,7 @@ export default defineCommand({
     const lockfileOnly = Boolean(
       args["lockfile-only"] ?? (args as Record<string, unknown>).lockfileOnly,
     );
+    const onlyFailed = Boolean(args["only-failed"] ?? (args as Record<string, unknown>).onlyFailed);
 
     if (args.client && lockfileOnly) {
       const msg = "Cannot combine --client and --lockfile-only.";
@@ -88,9 +101,10 @@ export default defineCommand({
     }
 
     const summary = summarizeValidation(results);
+    const displayResults = filterValidationResults(results, onlyFailed);
 
     if (asJson) {
-      console.log(JSON.stringify(results, null, 2));
+      console.log(JSON.stringify(displayResults, null, 2));
       if (!summary.valid) process.exit(1);
       return;
     }
@@ -98,7 +112,7 @@ export default defineCommand({
     console.log(pc.bold("\n  mcpman validate\n"));
     console.log(pc.dim(`  ${"─".repeat(60)}`));
 
-    for (const r of results) {
+    for (const r of displayResults) {
       printResult(r);
     }
 

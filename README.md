@@ -111,10 +111,10 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `test` | Test MCP server connectivity and capabilities |
 | `bench` | Benchmark MCP server latency (JSON-RPC initialize) |
 | `audit` | Scan installed MCP servers for security vulnerabilities and trust scores |
-| `validate` | Validate lockfile and client configs against expected schema |
+| `validate` | Validate lockfile and client configs against expected schema (`--json`, `--only-failed`) |
 | `outdated` | Check installed MCP servers for newer versions available on the registry |
 | `update` | Check for and apply updates to installed MCP servers |
-| `upgrade` | Upgrade mcpman to the latest version |
+| `upgrade` | Upgrade mcpman to the latest version (`--check`, `--json`) |
 | `pin` | Pin or unpin server versions individually or in batch (`--all`, `--list`, `--json`) |
 | `rollback` | Restore a previous lockfile snapshot (`--list`, `--to <n>`, `--json`) |
 | `why` | Show why a server is installed (provenance, clients, profiles) |

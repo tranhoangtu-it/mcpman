@@ -23,12 +23,12 @@ import { execSync } from "node:child_process";
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-async function runUpgrade(checkOnly = false): Promise<void> {
+async function runUpgrade(checkOnly = false, json = false): Promise<void> {
   const mod = await import("../../src/commands/upgrade.js");
   const cmd = mod.default as unknown as {
     run: (ctx: { args: Record<string, unknown> }) => Promise<void>;
   };
-  await cmd.run({ args: { check: checkOnly } });
+  await cmd.run({ args: { check: checkOnly, json } });
 }
 
 // ── Setup ──────────────────────────────────────────────────────────────────────
@@ -180,5 +180,57 @@ describe("upgrade command — npm errors", () => {
     expect(output).toMatch(/upgrade failed/i);
 
     errorSpy.mockRestore();
+  });
+});
+
+// ── --json output ──────────────────────────────────────────────────────────────
+
+describe("upgrade command — --json output", () => {
+  it("outputs structured check-only JSON without installing", async () => {
+    (execSync as ReturnType<typeof vi.fn>).mockReturnValueOnce("0.7.0\n");
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await runUpgrade(true, true);
+
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const parsed = JSON.parse(String(logSpy.mock.calls[0][0]));
+    expect(parsed).toEqual({
+      currentVersion: "0.5.0",
+      latestVersion: "0.7.0",
+      updateAvailable: true,
+      checkOnly: true,
+      upgraded: false,
+    });
+    expect(execSync).toHaveBeenCalledTimes(1);
+
+    logSpy.mockRestore();
+  });
+
+  it("installs with stdio piped and outputs clean JSON when --json is set", async () => {
+    (execSync as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce("0.7.0\n")
+      .mockReturnValueOnce(Buffer.from(""));
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await runUpgrade(false, true);
+
+    expect(execSync).toHaveBeenCalledTimes(2);
+    expect(execSync).toHaveBeenLastCalledWith(
+      "npm install -g mcpman@0.7.0",
+      expect.objectContaining({ stdio: "pipe", timeout: 60_000 }),
+    );
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const parsed = JSON.parse(String(logSpy.mock.calls[0][0]));
+    expect(parsed).toEqual({
+      currentVersion: "0.5.0",
+      latestVersion: "0.7.0",
+      updateAvailable: true,
+      checkOnly: false,
+      upgraded: true,
+    });
+
+    logSpy.mockRestore();
   });
 });
