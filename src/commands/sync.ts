@@ -19,6 +19,7 @@ import { computeDiff, computeDiffFromClient } from "../core/config-diff.js";
 import type { SyncAction } from "../core/config-diff.js";
 import { readLockfile } from "../core/lockfile.js";
 import { type ApplyResult, applySyncActions, getClientConfigs } from "../core/sync-engine.js";
+import { parseDoctorExcludeList } from "./doctor.js";
 import { CLIENT_DISPLAY, pad } from "./shared-helpers.js";
 
 export interface SyncJsonReport {
@@ -36,6 +37,14 @@ export interface SyncJsonReport {
   removed?: number;
   failed?: number;
   errors?: ApplyResult["errors"];
+}
+
+/** Filter out sync actions matching any excluded server name. */
+export function filterSyncActions(actions: SyncAction[], exclude: string[] = []): SyncAction[] {
+  if (exclude.length === 0) return actions;
+  const excludeSet = new Set(exclude.map((name) => name.trim()).filter(Boolean));
+  if (excludeSet.size === 0) return actions;
+  return actions.filter((action) => !excludeSet.has(action.server));
 }
 
 /** Build structured JSON payload summarizing sync diff counts and optional apply results. */
@@ -116,6 +125,10 @@ export default defineCommand({
       description: "Exit with code 1 in --dry-run if sync additions or removals are needed",
       default: false,
     },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names to exclude from sync",
+    },
     json: {
       type: "boolean",
       description: "Output structured JSON report (skips confirmation prompt)",
@@ -126,6 +139,7 @@ export default defineCommand({
     const asJson = Boolean(args.json);
     const exitOnDrift = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const dryRun = Boolean(args["dry-run"] ?? (args as Record<string, unknown>).dryRun);
+    const excludeServers = parseDoctorExcludeList(args.exclude as string | undefined);
     const sourceLabel = (args.source as string | undefined) ?? "lockfile";
 
     if (!asJson) {
@@ -188,6 +202,7 @@ export default defineCommand({
       const lockfile = readLockfile();
       actions = computeDiff(lockfile, configs, diffOptions);
     }
+    actions = filterSyncActions(actions, excludeServers);
 
     const addCount = actions.filter((a) => a.action === "add").length;
     const extraCount = actions.filter((a) => a.action === "extra").length;

@@ -20,7 +20,7 @@ vi.mock("../../src/core/sync-engine.js", () => ({
 
 import { readLockfile } from "../../src/core/lockfile.js";
 import { applySyncActions, getClientConfigs } from "../../src/core/sync-engine.js";
-import syncCommand, { buildSyncJsonReport } from "../../src/commands/sync.js";
+import syncCommand, { buildSyncJsonReport, filterSyncActions } from "../../src/commands/sync.js";
 
 describe("sync command --json and --exit-code enhancements (v2.18.0)", () => {
   beforeEach(() => {
@@ -49,6 +49,80 @@ describe("sync command --json and --exit-code enhancements (v2.18.0)", () => {
     expect(drifted.counts).toEqual({ add: 1, remove: 1, extra: 0, ok: 0 });
     expect(drifted.applied).toBe(1);
     expect(drifted.removed).toBe(1);
+  });
+
+  it("filterSyncActions excludes named servers and syncCommand exposes --exclude", async () => {
+    expect(syncCommand.args?.exclude?.type).toBe("string");
+
+    const sample = [
+      { server: "fetch", client: "cursor" as const, action: "add" as const },
+      { server: "ignored", client: "cursor" as const, action: "remove" as const },
+    ];
+    expect(filterSyncActions(sample, [])).toEqual(sample);
+    expect(filterSyncActions(sample, ["  "])).toEqual(sample);
+    expect(filterSyncActions(sample, [" ignored "])).toEqual([
+      { server: "fetch", client: "cursor", action: "add" },
+    ]);
+
+    vi.mocked(readLockfile).mockReturnValue({
+      lockfileVersion: 1,
+      servers: {
+        fetch: {
+          version: "1.0.0",
+          source: "npm",
+          resolved: "mcp-server-fetch",
+          envVars: [],
+          installedAt: "",
+          clients: ["cursor"],
+        },
+        ignored: {
+          version: "1.0.0",
+          source: "npm",
+          resolved: "mcp-server-ignored",
+          envVars: [],
+          installedAt: "",
+          clients: ["cursor"],
+        },
+      },
+    });
+    vi.mocked(getClientConfigs).mockResolvedValue({
+      configs: new Map([["cursor", { servers: {} }]]),
+      handlers: new Map(),
+    });
+
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((msg) => {
+      logs.push(String(msg));
+    });
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit:${code}`);
+    }) as never);
+
+    try {
+      await expect(
+        syncCommand.run?.({
+          args: {
+            "dry-run": true,
+            remove: false,
+            yes: false,
+            "exit-code": false,
+            exclude: " ignored ",
+            json: true,
+            _: [],
+          },
+        } as never),
+      ).rejects.toThrow("exit:0");
+
+      const payload = JSON.parse(logs[0] ?? "{}") as {
+        counts: { add: number };
+        actions: Array<{ server: string }>;
+      };
+      expect(payload.counts.add).toBe(1);
+      expect(payload.actions.map((a) => a.server)).toEqual(["fetch"]);
+    } finally {
+      logSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
   });
 
   it("emits clean JSON for --dry-run --json --exit-code and applies --json non-interactively", async () => {
