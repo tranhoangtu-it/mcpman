@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildDoctorJsonReport,
   filterDoctorHealthResults,
+  filterDoctorServers,
+  parseDoctorExcludeList,
   resolveDoctorPluginSummary,
 } from "../../src/commands/doctor.js";
 import { filterWhyResultsByClient, hasOrphanedServers } from "../../src/commands/why.js";
@@ -109,5 +111,37 @@ describe("why and doctor command helpers", () => {
     const jsonReport = buildDoctorJsonReport(serverResults, unhealthyOnly.full);
     expect(jsonReport.summary.unhealthy).toBe(1);
     expect(jsonReport.summary.pluginsUnhealthy).toBe(1);
+  });
+
+  it("parseDoctorExcludeList and filterDoctorServers filter target and excluded servers cleanly", () => {
+    expect(parseDoctorExcludeList(" memory , , github ")).toEqual(["memory", "github"]);
+    expect(parseDoctorExcludeList(undefined)).toEqual([]);
+
+    const installed = [
+      {
+        name: "github",
+        client: "cursor" as const,
+        config: { command: "npx", args: ["-y", "server-github"] },
+      },
+      {
+        name: "memory",
+        client: "cursor" as const,
+        config: { command: "npx", args: ["-y", "server-memory"] },
+      },
+      {
+        name: "postgres",
+        client: "claude-code" as const,
+        config: { command: "npx", args: ["-y", "server-postgres"] },
+      },
+    ];
+
+    expect(filterDoctorServers(installed, undefined, ["memory"]).map((s) => s.name)).toEqual([
+      "github",
+      "postgres",
+    ]);
+    expect(filterDoctorServers(installed, "github", ["github"])).toEqual([]);
+    expect(filterDoctorServers(installed, "postgres", ["memory"]).map((s) => s.name)).toEqual([
+      "postgres",
+    ]);
   });
 });

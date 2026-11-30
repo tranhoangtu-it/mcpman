@@ -9,7 +9,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("team list & audit JSON builders (v2.26.0)", () => {
   it("returns explicit uninitialized summary when team config is missing", () => {
-    expect(APP_VERSION).toBe("2.31.0");
+    expect(APP_VERSION).toBe("2.32.0");
     expect(buildTeamListJson(null)).toEqual({
       initialized: false,
       team: null,

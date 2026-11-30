@@ -8,13 +8,26 @@ import type { PluginHealthSummary } from "../core/plugin-health-checker.js";
 import type { InstalledServer } from "../core/server-inventory.js";
 import { getInstalledServers } from "../core/server-inventory.js";
 
+export function parseDoctorExcludeList(raw: string | undefined): string[] {
+  if (typeof raw !== "string") return [];
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export function filterDoctorServers(
   servers: InstalledServer[],
   serverName?: string,
+  excludeServers: string[] = [],
 ): InstalledServer[] {
   const target = serverName?.trim();
-  if (!target) return servers;
-  return servers.filter((s) => s.name === target);
+  const excludeSet = excludeServers.length > 0 ? new Set(excludeServers) : undefined;
+  return servers.filter((s) => {
+    if (target && s.name !== target) return false;
+    if (excludeSet?.has(s.name)) return false;
+    return true;
+  });
 }
 
 export function filterDoctorHealthResults(
@@ -89,6 +102,10 @@ export default defineCommand({
       type: "string",
       description: "Check a single installed server by name",
     },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server name(s) to exclude from health checks",
+    },
     unhealthy: {
       type: "boolean",
       description: "Only display unhealthy server and plugin checks",
@@ -113,9 +130,10 @@ export default defineCommand({
   async run({ args }) {
     const allServers = await getInstalledServers();
     const targetServer = args.server?.trim() || undefined;
+    const excludeServers = parseDoctorExcludeList(args.exclude as string | undefined);
     const unhealthyOnly = Boolean(args.unhealthy);
     const skipPlugins = Boolean(args["no-plugins"] ?? (args as Record<string, unknown>).noPlugins);
-    const servers = filterDoctorServers(allServers, targetServer);
+    const servers = filterDoctorServers(allServers, targetServer, excludeServers);
 
     if (servers.length === 0) {
       if (targetServer) {
