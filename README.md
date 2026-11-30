@@ -146,6 +146,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 
 ## Related
 
+- **[`clawleak`](https://github.com/tranhoangtu-it/clawleak)**: find, losslessly redact, and block plaintext secrets leaked into Claude Code, Cursor, Codex, Gemini CLI, Aider & MCP configs (`npx clawleak` · 0 deps · 100% offline).
 - [mcphub](https://github.com/tranhoangtu-it/mcphub): companion project.
 
 ## License
