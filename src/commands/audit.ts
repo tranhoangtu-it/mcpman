@@ -80,6 +80,14 @@ export function summarizeAuditReports(reports: SecurityReport[]): AuditSummary {
   };
 }
 
+/** Filter audit reports to servers with one or more reported vulnerabilities. */
+export function filterVulnerableReports(
+  reports: SecurityReport[],
+  onlyVulnerable: boolean,
+): SecurityReport[] {
+  return onlyVulnerable ? reports.filter((r) => r.vulnerabilities.length > 0) : reports;
+}
+
 // Print a single security report
 function printReport(report: SecurityReport): void {
   const riskColored = colorRisk(report.riskLevel, report.score);
@@ -146,6 +154,11 @@ export default defineCommand({
     "fail-on": {
       type: "string",
       description: "Exit 1 if any finding meets severity threshold (low|medium|high|critical)",
+    },
+    "only-vulnerable": {
+      type: "boolean",
+      description: "Only show servers with reported vulnerabilities",
+      default: false,
     },
     fix: {
       type: "boolean",
@@ -226,17 +239,23 @@ export default defineCommand({
 
     spinner?.success({ text: `Scanned ${reports.length} server(s)` });
 
+    const onlyVulnerable = Boolean(
+      args["only-vulnerable"] ?? (args as Record<string, unknown>).onlyVulnerable,
+    );
+    const shouldFail = Boolean(failThreshold && exceedsFailThreshold(reports, failThreshold));
+    const visibleReports = filterVulnerableReports(reports, onlyVulnerable);
+
     if (args.sarif) {
-      console.log(JSON.stringify(formatAuditSarif(reports), null, 2));
-      if (failThreshold && exceedsFailThreshold(reports, failThreshold)) {
+      console.log(JSON.stringify(formatAuditSarif(visibleReports), null, 2));
+      if (shouldFail) {
         process.exit(1);
       }
       return;
     }
 
     if (args.json) {
-      console.log(JSON.stringify(reports, null, 2));
-      if (failThreshold && exceedsFailThreshold(reports, failThreshold)) {
+      console.log(JSON.stringify(visibleReports, null, 2));
+      if (shouldFail) {
         process.exit(1);
       }
       return;
@@ -245,8 +264,12 @@ export default defineCommand({
     console.log(pc.bold("\n  mcpman audit\n"));
     console.log(pc.dim(`  ${"─".repeat(60)}`));
 
-    for (const report of reports) {
-      printReport(report);
+    if (visibleReports.length === 0 && onlyVulnerable) {
+      console.log(pc.green("  No vulnerable MCP servers matched.\n"));
+    } else {
+      for (const report of visibleReports) {
+        printReport(report);
+      }
     }
 
     console.log(pc.dim(`  ${"─".repeat(60)}`));
@@ -270,7 +293,7 @@ export default defineCommand({
       await runAuditFix(reports, lockfile.servers, args.yes);
     }
 
-    if (failThreshold && exceedsFailThreshold(reports, failThreshold)) {
+    if (shouldFail) {
       process.exit(1);
     }
   },

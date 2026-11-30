@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { filterVulnerableReports } from "../../src/commands/audit.js";
 import { parseOptionalPositiveMs, shouldFailBenchSlo } from "../../src/commands/bench.js";
 import { filterUpdateEntries, shouldFailUpdateCheck } from "../../src/commands/update.js";
 import { buildUpgradeReportJson } from "../../src/commands/upgrade.js";
@@ -6,18 +7,18 @@ import { filterValidationResults, summarizeValidation } from "../../src/commands
 import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
-  it("reports v2.30.0 version and builds UpgradeReportJson cleanly", () => {
-    expect(APP_VERSION).toBe("2.30.0");
-    expect(buildUpgradeReportJson("2.29.0", "2.29.0", true, false)).toEqual({
-      currentVersion: "2.29.0",
-      latestVersion: "2.29.0",
+  it("reports v2.31.0 version and builds UpgradeReportJson cleanly", () => {
+    expect(APP_VERSION).toBe("2.31.0");
+    expect(buildUpgradeReportJson("2.30.0", "2.30.0", true, false)).toEqual({
+      currentVersion: "2.30.0",
+      latestVersion: "2.30.0",
       updateAvailable: false,
       checkOnly: true,
       upgraded: false,
     });
-    expect(buildUpgradeReportJson("2.29.0", "2.30.0", false, true)).toEqual({
-      currentVersion: "2.29.0",
-      latestVersion: "2.30.0",
+    expect(buildUpgradeReportJson("2.30.0", "2.31.0", false, true)).toEqual({
+      currentVersion: "2.30.0",
+      latestVersion: "2.31.0",
       updateAvailable: true,
       checkOnly: false,
       upgraded: true,
@@ -83,5 +84,40 @@ describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
     expect(
       summarizeValidation([{ file: "mcpman.lock", valid: true, errors: [] }]),
     ).toEqual({ total: 1, passed: 1, failed: 0, valid: true });
+  });
+
+  it("filterVulnerableReports returns only servers with reported vulnerabilities when enabled", () => {
+    const reports = [
+      {
+        server: "clean-srv",
+        source: "npm" as const,
+        packageName: "clean-srv",
+        version: "1.0.0",
+        score: 95,
+        riskLevel: "LOW" as const,
+        metadata: null,
+        vulnerabilities: [],
+      },
+      {
+        server: "vuln-srv",
+        source: "npm" as const,
+        packageName: "vuln-srv",
+        version: "1.0.0",
+        score: 40,
+        riskLevel: "HIGH" as const,
+        metadata: null,
+        vulnerabilities: [
+          {
+            id: "GHSA-1234",
+            severity: "high" as const,
+            title: "Arbitrary command execution",
+            range: "<2.0.0",
+          },
+        ],
+      },
+    ];
+    expect(filterVulnerableReports(reports, false)).toHaveLength(2);
+    expect(filterVulnerableReports(reports, true).map((r) => r.server)).toEqual(["vuln-srv"]);
+    expect(filterVulnerableReports([reports[0]], true)).toEqual([]);
   });
 });

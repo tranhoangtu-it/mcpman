@@ -64,7 +64,7 @@ mcpman install
 - **Lockfile.** `mcpman init` creates `mcpman.lock`. `mcpman install` with no arguments restores from it, and `rollback` restores a previous snapshot.
 - **Drift detection.** `mcpman sync` shows a diff table of what is missing or extra in each client, with `--dry-run`, `--remove`, and `--source <client>` to use one client as the source of truth.
 - **Secrets vault.** `mcpman secrets` stores encrypted secrets, and `mcpman run` starts a server with the secrets injected.
-- **Diagnostics.** `doctor` (`--unhealthy`, `--no-plugins`), `why` (`--client`, `--orphaned`, `--exit-code`), `status`, `health` (`--concurrency`, `--unhealthy`, `--exit-code`), `test`, `bench` (JSON-RPC initialize latency), and `audit` (security vulnerabilities, trust scores, `--sarif` CI output, and `--fail-on` severity gate).
+- **Diagnostics.** `doctor` (`--unhealthy`, `--no-plugins`), `why` (`--client`, `--orphaned`, `--exit-code`), `status`, `health` (`--concurrency`, `--unhealthy`, `--exit-code`), `test`, `bench` (JSON-RPC initialize latency), and `audit` (security vulnerabilities, trust scores, `--only-vulnerable`, `--sarif` CI output, and `--fail-on` severity gate).
 - **Version control.** `outdated`, `update`, `pin`, and `rollback`.
 - **Team sharing.** `mcpman team` manages a shared config in `.mcpman/team.json`.
 - **Runs as an MCP server itself.** `mcpman serve` exposes mcpman over stdio for AI agents.
@@ -110,7 +110,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `health` | Real-time health monitoring dashboard for installed MCP servers |
 | `test` | Test MCP server connectivity and capabilities |
 | `bench` | Benchmark MCP server latency (JSON-RPC initialize) |
-| `audit` | Scan installed MCP servers for security vulnerabilities and trust scores |
+| `audit` | Scan installed MCP servers for security vulnerabilities and trust scores (`--only-vulnerable`, `--fail-on`, `--sarif`, `--json`) |
 | `validate` | Validate lockfile and client configs against expected schema (`--json`, `--only-failed`) |
 | `outdated` | Check installed MCP servers for newer versions available on the registry |
 | `update` | Check for and apply updates to installed MCP servers (`--check`, `--only-outdated`, `--exit-code`, `--json`) |
