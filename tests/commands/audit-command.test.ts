@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { summarizeAuditReports } from "../../src/commands/audit.js";
-import { filterDoctorServers } from "../../src/commands/doctor.js";
+import {
+  auditCommand,
+  filterAuditTargets,
+  summarizeAuditReports,
+} from "../../src/commands/audit.js";
+import { filterDoctorServers, parseDoctorExcludeList } from "../../src/commands/doctor.js";
 import type { SecurityReport } from "../../src/core/security-scanner.js";
 import type { InstalledServer } from "../../src/core/server-inventory.js";
 
@@ -57,5 +61,24 @@ describe("filterDoctorServers", () => {
     expect(filterDoctorServers(sample)).toHaveLength(2);
     expect(filterDoctorServers(sample, "  fetch ")).toEqual([sample[1]]);
     expect(filterDoctorServers(sample, "missing")).toEqual([]);
+  });
+});
+
+describe("filterAuditTargets and audit --exclude", () => {
+  const lockServers = {
+    github: { source: "npm" as const, resolved: "@modelcontextprotocol/server-github" },
+    memory: { source: "npm" as const, resolved: "@modelcontextprotocol/server-memory" },
+    postgres: { source: "npm" as const, resolved: "@modelcontextprotocol/server-postgres" },
+  };
+
+  it("excludes servers case-insensitively and exposes auditCommand.args.exclude", () => {
+    expect("exclude" in (auditCommand.args ?? {})).toBe(true);
+    const excludeList = parseDoctorExcludeList(" MEMORY , , missing ");
+    expect(excludeList).toEqual(["MEMORY", "missing"]);
+
+    const remaining = filterAuditTargets(lockServers, undefined, excludeList);
+    expect(Object.keys(remaining)).toEqual(["github", "postgres"]);
+    expect(filterAuditTargets(lockServers, "memory", excludeList)).toEqual({});
+    expect(Object.keys(filterAuditTargets(lockServers, "github", excludeList))).toEqual(["github"]);
   });
 });

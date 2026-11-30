@@ -15,6 +15,7 @@ import type { SecurityReport } from "../core/security-scanner.js";
 import { applyServerUpdate } from "../core/server-updater.js";
 import type { RiskLevel } from "../core/trust-scorer.js";
 import { checkVersion } from "../core/version-checker.js";
+import { parseDoctorExcludeList } from "./doctor.js";
 
 // Color-code risk level text
 function colorRisk(level: RiskLevel | "UNKNOWN", score: number | null): string {
@@ -88,6 +89,28 @@ export function filterVulnerableReports(
   return onlyVulnerable ? reports.filter((r) => r.vulnerabilities.length > 0) : reports;
 }
 
+/** Filter lockfile audit server targets by optional exact server name and excluded names. */
+export function filterAuditTargets<T>(
+  servers: Record<string, T>,
+  targetServer?: string,
+  excludeServers: string[] = [],
+): Record<string, T> {
+  const excluded = new Set(excludeServers.map((s) => s.trim().toLowerCase()).filter(Boolean));
+  const out: Record<string, T> = {};
+  if (targetServer) {
+    if (servers[targetServer] && !excluded.has(targetServer.toLowerCase())) {
+      out[targetServer] = servers[targetServer];
+    }
+    return out;
+  }
+  for (const [name, entry] of Object.entries(servers)) {
+    if (!excluded.has(name.toLowerCase())) {
+      out[name] = entry;
+    }
+  }
+  return out;
+}
+
 // Print a single security report
 function printReport(report: SecurityReport): void {
   const riskColored = colorRisk(report.riskLevel, report.score);
@@ -130,7 +153,7 @@ function printReport(report: SecurityReport): void {
   console.log();
 }
 
-export default defineCommand({
+export const auditCommand = defineCommand({
   meta: {
     name: "audit",
     description: "Scan installed MCP servers for security vulnerabilities and trust scores",
@@ -140,6 +163,10 @@ export default defineCommand({
       type: "positional",
       description: "Specific server to audit (omit to audit all)",
       required: false,
+    },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names to exclude from audit",
     },
     json: {
       type: "boolean",
@@ -212,15 +239,24 @@ export default defineCommand({
       return;
     }
 
-    // Filter to specific server if provided
-    const targets: typeof servers = {};
-    if (args.server) {
-      if (!servers[args.server]) {
-        return failError(`Server "${args.server}" not found in lockfile.`);
+    // Filter targets by optional explicit server and --exclude CSV
+    if (args.server && !servers[args.server]) {
+      return failError(`Server "${args.server}" not found in lockfile.`);
+    }
+    const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
+    const targets = filterAuditTargets(servers, args.server as string | undefined, excludeList);
+
+    if (Object.keys(targets).length === 0) {
+      if (args.sarif) {
+        console.log(JSON.stringify(formatAuditSarif([]), null, 2));
+        return;
       }
-      targets[args.server] = servers[args.server];
-    } else {
-      Object.assign(targets, servers);
+      if (args.json) {
+        console.log("[]");
+        return;
+      }
+      console.log(pc.dim("\n  No MCP servers matched audit filters.\n"));
+      return;
     }
 
     const spinner = quiet
@@ -298,6 +334,8 @@ export default defineCommand({
     }
   },
 });
+
+export default auditCommand;
 
 // Load installed clients lazily (same pattern as update.ts)
 async function loadClients(): Promise<ClientHandler[]> {
