@@ -6,12 +6,14 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import {
+import outdatedCommand, {
   exceedsOutdatedFailOn,
   filterOutdatedResults,
+  formatOutdatedMarkdown,
   parseFailOnUpdateType,
   parseOutdatedSort,
   sortOutdatedResults,
+  summarizeOutdatedResults,
 } from "../../src/commands/outdated.js";
 import { checkAllVersions, compareVersions } from "../../src/core/version-checker.js";
 import type { LockfileData } from "../../src/core/lockfile.js";
@@ -283,5 +285,70 @@ describe("filterOutdatedResults helper", () => {
     expect(exceedsOutdatedFailOn([entries[0], entries[1]], "minor")).toBe(false);
     expect(exceedsOutdatedFailOn([entries[0], entries[1]], "patch")).toBe(true);
     expect(exceedsOutdatedFailOn([entries[1]], "patch")).toBe(false);
+  });
+
+  it("summarizes outdated counts and renders markdown report and summary-only output", () => {
+    const sample = [
+      {
+        server: "zeta",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "1.0.1",
+        hasUpdate: true,
+        updateType: "patch" as const,
+      },
+      {
+        server: "beta",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: true,
+        updateType: "major" as const,
+      },
+      {
+        server: "gamma",
+        source: "smithery" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "1.2.0",
+        hasUpdate: true,
+        updateType: "minor" as const,
+      },
+      {
+        server: "alpha",
+        source: "npm" as const,
+        currentVersion: "2.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: false,
+        updateType: "none" as const,
+      },
+    ];
+
+    expect(summarizeOutdatedResults(sample)).toEqual({
+      totalChecked: 4,
+      upToDate: 1,
+      outdated: 3,
+      major: 1,
+      minor: 1,
+      patch: 1,
+    });
+
+    const mdFull = formatOutdatedMarkdown(sample);
+    expect(mdFull).toContain("## mcpman Outdated Report");
+    expect(mdFull).toContain("- **Servers Checked:** `4`");
+    expect(mdFull).toContain("- **Up to Date:** `1`");
+    expect(mdFull).toContain("- **Updates Available:** `3` (`1` major, `1` minor, `1` patch)");
+    expect(mdFull).toContain("| `beta` | `1.0.0` | `2.0.0` | `major` | npm |");
+    expect(mdFull).toContain("| `alpha` | `2.0.0` | `2.0.0` | `up-to-date` | npm |");
+
+    const mdSummary = formatOutdatedMarkdown(sample, { summaryOnly: true });
+    expect(mdSummary).toContain("## mcpman Outdated Report");
+    expect(mdSummary).not.toContain("| Server | Current |");
+
+    const mdEmpty = formatOutdatedMarkdown([]);
+    expect(mdEmpty).toContain("No servers matching the current filter.");
+
+    expect(outdatedCommand.args).toHaveProperty("markdown");
+    expect(outdatedCommand.args).toHaveProperty("output");
+    expect(outdatedCommand.args).toHaveProperty("summary-only");
   });
 });

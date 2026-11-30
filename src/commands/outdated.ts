@@ -6,6 +6,8 @@
  * then renders a colour-coded table: package | current | latest | status.
  */
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { defineCommand } from "citty";
 import { createSpinner } from "nanospinner";
 import pc from "picocolors";
@@ -132,6 +134,78 @@ export interface OutdatedFilterOptions {
   exclude?: string[];
 }
 
+export interface OutdatedSummary {
+  totalChecked: number;
+  upToDate: number;
+  outdated: number;
+  major: number;
+  minor: number;
+  patch: number;
+}
+
+export function summarizeOutdatedResults(results: UpdateInfo[]): OutdatedSummary {
+  let upToDate = 0;
+  let outdated = 0;
+  let major = 0;
+  let minor = 0;
+  let patch = 0;
+  for (const item of results) {
+    if (!item.hasUpdate) {
+      upToDate += 1;
+      continue;
+    }
+    outdated += 1;
+    if (item.updateType === "major") major += 1;
+    else if (item.updateType === "minor") minor += 1;
+    else if (item.updateType === "patch") patch += 1;
+  }
+  return {
+    totalChecked: results.length,
+    upToDate,
+    outdated,
+    major,
+    minor,
+    patch,
+  };
+}
+
+export function formatOutdatedMarkdown(
+  results: UpdateInfo[],
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const summary = summarizeOutdatedResults(results);
+  const lines: string[] = [
+    "## mcpman Outdated Report",
+    "",
+    `- **Servers Checked:** \`${summary.totalChecked}\``,
+    `- **Up to Date:** \`${summary.upToDate}\``,
+    `- **Updates Available:** \`${summary.outdated}\` (\`${summary.major}\` major, \`${summary.minor}\` minor, \`${summary.patch}\` patch)`,
+    "",
+  ];
+  if (options.summaryOnly) {
+    return lines.join("\n");
+  }
+  if (results.length === 0) {
+    lines.push("No servers matching the current filter.", "");
+    return lines.join("\n");
+  }
+  lines.push("| Server | Current | Latest | Update | Source |");
+  lines.push("|---|---|---|---|---|");
+  for (const r of results) {
+    const updateCol = r.hasUpdate ? r.updateType : "up-to-date";
+    lines.push(
+      `| \`${r.server}\` | \`${r.currentVersion}\` | \`${r.latestVersion}\` | \`${updateCol}\` | ${r.source} |`,
+    );
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+function writeOutdatedOutputFile(outputPath: string, content: string): void {
+  mkdirSync(dirname(resolve(outputPath)), { recursive: true });
+  writeFileSync(outputPath, `${content}\n`, "utf-8");
+}
+
 export function filterOutdatedResults(
   results: UpdateInfo[],
   onlyOutdated: boolean,
@@ -182,6 +256,21 @@ export default defineCommand({
       description: "Output results as JSON",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output Markdown update report",
+      default: false,
+    },
+    output: {
+      type: "string",
+      description: "Write --json, --markdown, or text report to file",
+      alias: "o",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only summary update counts",
+      default: false,
+    },
     outdated: {
       type: "boolean",
       description: "Show only packages that have updates available",
@@ -195,8 +284,18 @@ export default defineCommand({
   },
   async run({ args }) {
     const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath = (args.output as string | undefined)?.trim();
     const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const serverFilter = (args.server as string | undefined) || undefined;
+
+    if (asJson && asMarkdown) {
+      console.error(pc.red("Options --json and --markdown cannot be used together."));
+      process.exit(1);
+    }
 
     let typeFilter: UpdateTypeFilter | undefined;
     let sortField: OutdatedSortField | undefined;
@@ -232,16 +331,33 @@ export default defineCommand({
 
     if (entries.length === 0) {
       if (asJson) {
-        console.log("[]");
+        const emptyJson = summaryOnly
+          ? JSON.stringify(summarizeOutdatedResults([]), null, 2)
+          : "[]";
+        if (outputPath) {
+          writeOutdatedOutputFile(outputPath, emptyJson);
+        } else {
+          console.log(emptyJson);
+        }
+      } else if (asMarkdown) {
+        const emptyMd = formatOutdatedMarkdown([], { summaryOnly });
+        if (outputPath) {
+          writeOutdatedOutputFile(outputPath, emptyMd);
+        } else {
+          console.log(emptyMd);
+        }
+      } else if (outputPath) {
+        writeOutdatedOutputFile(outputPath, "No MCP servers installed.");
       } else {
         console.log(pc.dim("\n  No MCP servers installed. Run mcpman install <server> first.\n"));
       }
       return;
     }
 
-    const spinner = asJson
-      ? null
-      : createSpinner(`Checking ${entries.length} server(s) for updates...`).start();
+    const spinner =
+      asJson || asMarkdown || Boolean(outputPath)
+        ? null
+        : createSpinner(`Checking ${entries.length} server(s) for updates...`).start();
 
     let results: UpdateInfo[];
     try {
@@ -271,8 +387,48 @@ export default defineCommand({
     const failedGate =
       (exitCodeFlag && outdatedCount > 0) || exceedsOutdatedFailOn(scoped, failOnThreshold);
 
-    if (asJson) {
-      console.log(JSON.stringify(display, null, 2));
+    if (asJson || asMarkdown) {
+      const serialized = asJson
+        ? JSON.stringify(summaryOnly ? summarizeOutdatedResults(display) : display, null, 2)
+        : formatOutdatedMarkdown(display, { summaryOnly });
+      if (outputPath) {
+        writeOutdatedOutputFile(outputPath, serialized);
+        console.log(pc.green(`Outdated report written to ${outputPath}`));
+      } else {
+        console.log(serialized);
+      }
+      if (failedGate) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    const summary = summarizeOutdatedResults(display);
+    const summaryLine = `Summary: ${summary.totalChecked} checked, ${summary.upToDate} up-to-date, ${summary.outdated} outdated (${summary.major} major, ${summary.minor} minor, ${summary.patch} patch)`;
+
+    if (summaryOnly) {
+      if (outputPath) {
+        writeOutdatedOutputFile(outputPath, summaryLine);
+        console.log(pc.green(`Outdated report written to ${outputPath}`));
+      } else {
+        console.log(summaryLine);
+      }
+      if (failedGate) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    if (outputPath) {
+      const lines = [
+        summaryLine,
+        ...display.map(
+          (r) =>
+            `${r.server}: ${r.currentVersion} -> ${r.latestVersion} (${r.hasUpdate ? r.updateType : "up-to-date"})`,
+        ),
+      ];
+      writeOutdatedOutputFile(outputPath, lines.join("\n"));
+      console.log(pc.green(`Outdated report written to ${outputPath}`));
       if (failedGate) {
         process.exit(1);
       }
