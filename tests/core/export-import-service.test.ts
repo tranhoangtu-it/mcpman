@@ -94,7 +94,10 @@ vi.mock("../../src/core/plugin-loader.js", () => ({
 }));
 
 import {
+  buildPortableMcpServers,
   createExportBundle,
+  filterExportBundle,
+  filterLockfileServers,
   validateBundle,
   importBundle,
   type ExportBundle,
@@ -112,7 +115,7 @@ describe("createExportBundle()", () => {
     writeLockfile({ lockfileVersion: 1, servers: { "test-server": { version: "1.0.0" } } } as any);
 
     const bundle = createExportBundle();
-    expect(bundle.mcpmanVersion).toBe("2.41.0");
+    expect(bundle.mcpmanVersion).toBe("2.42.0");
     expect(bundle.exportedAt).toBeTruthy();
     expect(bundle.config.defaultClient).toBe("cursor");
     expect(bundle.lockfile.servers["test-server"]).toBeDefined();
@@ -293,5 +296,114 @@ describe("importBundle()", () => {
 
     const lockfile = JSON.parse(fs.readFileSync(lockfilePath, "utf-8"));
     expect(lockfile.servers.foo.version).toBe("3.0.0");
+  });
+
+  it("supports selective server filtering, portable mcpServers output, and merge imports", () => {
+    writeConfig({ defaultClient: "cursor", logLevel: "info" } as any);
+    writeLockfile({
+      lockfileVersion: 1,
+      servers: {
+        alpha: {
+          version: "1.0.0",
+          source: "npm",
+          resolved: "mcp-alpha",
+          integrity: "",
+          runtime: "node",
+          command: "npx",
+          args: ["-y", "mcp-alpha"],
+          envVars: ["ALPHA_TOKEN", "ALPHA_REGION"],
+          installedAt: "2026-11-30T00:00:00Z",
+          clients: ["cursor"],
+        },
+        remote: {
+          version: "1.0.0",
+          source: "smithery",
+          resolved: "",
+          integrity: "",
+          runtime: "node",
+          command: "",
+          args: [],
+          envVars: [],
+          installedAt: "2026-11-30T00:00:00Z",
+          clients: ["cursor"],
+          transport: "sse",
+          url: "https://mcp.example.com/sse",
+        },
+        skipped: {
+          version: "1.0.0",
+          source: "npm",
+          resolved: "mcp-skipped",
+          integrity: "",
+          runtime: "node",
+          command: "npx",
+          args: ["-y", "mcp-skipped"],
+          envVars: [],
+          installedAt: "2026-11-30T00:00:00Z",
+          clients: ["cursor"],
+        },
+      },
+    });
+    writeVault({ version: 1, servers: { existing: { API_KEY: { salt: "s", iv: "i", data: "d" } } } } as any);
+
+    const selective = createExportBundle({ servers: ["alpha", "skipped"], excludeServers: ["skipped"] });
+    expect(Object.keys(selective.lockfile.servers)).toEqual(["alpha"]);
+
+    const portable = buildPortableMcpServers(
+      {
+        lockfileVersion: 1,
+        servers: filterLockfileServers(selective.lockfile.servers),
+      },
+      { excludeServers: [] },
+    );
+    expect(portable.mcpServers.alpha).toEqual({
+      command: "npx",
+      args: ["-y", "mcp-alpha"],
+      env: {
+        ALPHA_REGION: "${ALPHA_REGION}",
+        ALPHA_TOKEN: "${ALPHA_TOKEN}",
+      },
+    });
+
+    const allBundle = createExportBundle({ includeVault: false, includePlugins: false });
+    const remotePortable = buildPortableMcpServers(allBundle.lockfile, { servers: ["remote"] });
+    expect(remotePortable.mcpServers.remote).toEqual({
+      type: "sse",
+      url: "https://mcp.example.com/sse",
+    });
+
+    const filteredCopy = filterExportBundle(allBundle, { excludeServers: ["skipped"] });
+    expect(Object.keys(filteredCopy.lockfile.servers)).toEqual(["alpha", "remote"]);
+    expect(Object.keys(allBundle.lockfile.servers)).toEqual(["alpha", "remote", "skipped"]);
+
+    const mergeIncoming: ExportBundle = {
+      mcpmanVersion: "2.42.0",
+      exportedAt: "2026-11-30T12:00:00Z",
+      config: { telemetry: false } as any,
+      lockfile: {
+        lockfileVersion: 1,
+        servers: {
+          added: { version: "4.0.0" } as any,
+          ignored: { version: "5.0.0" } as any,
+        },
+      },
+      vault: { version: 1, servers: { added: { TOKEN: { salt: "s2", iv: "i2", data: "d2" } } } } as any,
+    };
+
+    const mergedSummary = importBundle(mergeIncoming, {
+      merge: true,
+      excludeServers: ["ignored"],
+    });
+    expect(mergedSummary.servers).toBe(1);
+    expect(mergedSummary.vaultImported).toBe(true);
+
+    const configAfter = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+    expect(configAfter.defaultClient).toBe("cursor");
+    expect(configAfter.telemetry).toBe(false);
+
+    const lockfileAfter = JSON.parse(fs.readFileSync(lockfilePath, "utf-8"));
+    expect(Object.keys(lockfileAfter.servers).sort()).toEqual(["added", "alpha", "remote", "skipped"]);
+
+    const vaultAfter = JSON.parse(fs.readFileSync(vaultPath, "utf-8"));
+    expect(Object.keys(vaultAfter.servers).sort()).toEqual(["added", "existing"]);
   });
 });

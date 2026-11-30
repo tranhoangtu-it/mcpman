@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { APP_VERSION } from "../utils/constants.js";
 import type { ConfigData } from "./config-service.js";
 import { readConfig, writeConfig } from "./config-service.js";
-import type { LockfileData } from "./lockfile.js";
+import type { LockEntry, LockfileData } from "./lockfile.js";
 import { readLockfile, resolveLockfilePath, writeLockfile } from "./lockfile.js";
 import { installPluginPackage } from "./plugin-loader.js";
 import type { VaultData } from "./vault-service.js";
@@ -27,16 +27,23 @@ export interface ExportBundle {
   plugins?: string[];
 }
 
-export interface ExportOptions {
+export interface ServerFilterOptions {
+  servers?: string[];
+  excludeServers?: string[];
+}
+
+export interface ExportOptions extends ServerFilterOptions {
   includeVault?: boolean;
   includePlugins?: boolean;
 }
 
-export interface ImportOptions {
+export interface ImportOptions extends ServerFilterOptions {
   /** Skip confirmation prompts */
   yes?: boolean;
   /** Preview only — don't write anything */
   dryRun?: boolean;
+  /** Merge imported config/lockfile/vault into existing state instead of overwriting */
+  merge?: boolean;
 }
 
 export interface ImportSummary {
@@ -47,20 +54,114 @@ export interface ImportSummary {
   dryRun: boolean;
 }
 
+export interface PortableMcpServerEntry {
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  type?: "stdio" | "http" | "sse";
+  url?: string;
+}
+
+/** Filter lockfile server entries by optional allowlist and exclude list without mutating inputs. */
+export function filterLockfileServers(
+  servers: Record<string, LockEntry>,
+  opts: ServerFilterOptions = {},
+): Record<string, LockEntry> {
+  const allowSet =
+    opts.servers && opts.servers.length > 0
+      ? new Set(opts.servers.map((s) => s.trim()).filter(Boolean))
+      : null;
+  const excludeSet =
+    opts.excludeServers && opts.excludeServers.length > 0
+      ? new Set(opts.excludeServers.map((s) => s.trim()).filter(Boolean))
+      : null;
+
+  const out: Record<string, LockEntry> = {};
+  for (const name of Object.keys(servers).sort((a, b) => a.localeCompare(b))) {
+    if (allowSet && !allowSet.has(name)) continue;
+    if (excludeSet?.has(name)) continue;
+    const entry = servers[name];
+    if (entry) out[name] = entry;
+  }
+  return out;
+}
+
+/** Return a shallow copy of an export bundle filtered by server allowlist and exclusions. */
+export function filterExportBundle(
+  bundle: ExportBundle,
+  opts: ServerFilterOptions = {},
+): ExportBundle {
+  if (!opts.servers?.length && !opts.excludeServers?.length) {
+    return bundle;
+  }
+  return {
+    ...bundle,
+    lockfile: {
+      ...bundle.lockfile,
+      servers: filterLockfileServers(bundle.lockfile.servers, opts),
+    },
+  };
+}
+
+/** Convert lockfile entries into standard `.mcp.json` `{ mcpServers }` format with `${VAR}` placeholders. */
+export function buildPortableMcpServers(
+  lockfile: LockfileData,
+  opts: ServerFilterOptions = {},
+): { mcpServers: Record<string, PortableMcpServerEntry> } {
+  const filtered = filterLockfileServers(lockfile.servers, opts);
+  const mcpServers: Record<string, PortableMcpServerEntry> = {};
+
+  for (const [name, entry] of Object.entries(filtered)) {
+    if (entry.url) {
+      mcpServers[name] = {
+        ...(entry.transport ? { type: entry.transport } : {}),
+        url: entry.url,
+      };
+      continue;
+    }
+
+    const envKeys = Array.isArray(entry.envVars)
+      ? [...entry.envVars]
+          .map((k) => k.trim())
+          .filter(Boolean)
+          .sort((a, b) => a.localeCompare(b))
+      : [];
+    const env =
+      envKeys.length > 0
+        ? Object.fromEntries(envKeys.map((key) => [key, `\${${key}}`]))
+        : undefined;
+
+    mcpServers[name] = {
+      command: entry.command,
+      args: Array.isArray(entry.args) ? [...entry.args] : [],
+      ...(env ? { env } : {}),
+    };
+  }
+
+  return { mcpServers };
+}
+
 // ── Export ──────────────────────────────────────────────────────────────────
 
-/** Create a full export bundle from current mcpman state. */
+/** Create a full or server-filtered export bundle from current mcpman state. */
 export function createExportBundle(opts: ExportOptions = {}): ExportBundle {
-  const { includeVault = true, includePlugins = true } = opts;
+  const { includeVault = true, includePlugins = true, servers, excludeServers } = opts;
 
   const config = readConfig();
   const lockfile = readLockfile();
+  const filteredLockfile: LockfileData =
+    servers?.length || excludeServers?.length
+      ? {
+          ...lockfile,
+          servers: filterLockfileServers(lockfile.servers, { servers, excludeServers }),
+        }
+      : lockfile;
 
   const bundle: ExportBundle = {
     mcpmanVersion: APP_VERSION,
     exportedAt: new Date().toISOString(),
     config,
-    lockfile,
+    lockfile: filteredLockfile,
   };
 
   if (includeVault) {
@@ -109,42 +210,68 @@ export function validateBundle(data: unknown): string | null {
 }
 
 /**
- * Import an export bundle. Overwrites existing config/lockfile.
- * Vault is imported as raw encrypted data (same password needed).
+ * Import an export bundle. Overwrites or merges existing config/lockfile/vault.
  * Plugins are re-installed via npm.
  */
 export function importBundle(bundle: ExportBundle, opts: ImportOptions = {}): ImportSummary {
-  const { dryRun = false } = opts;
+  const { dryRun = false, merge = false, servers, excludeServers } = opts;
+  const effectiveBundle = filterExportBundle(bundle, { servers, excludeServers });
 
   const summary: ImportSummary = {
-    configKeys: Object.keys(bundle.config).length,
-    servers: Object.keys(bundle.lockfile.servers).length,
+    configKeys: Object.keys(effectiveBundle.config).length,
+    servers: Object.keys(effectiveBundle.lockfile.servers).length,
     vaultImported: false,
     pluginsInstalled: 0,
     dryRun,
   };
 
   if (dryRun) {
-    summary.vaultImported = !!bundle.vault;
-    summary.pluginsInstalled = bundle.plugins?.length ?? 0;
+    summary.vaultImported = !!effectiveBundle.vault;
+    summary.pluginsInstalled = effectiveBundle.plugins?.length ?? 0;
     return summary;
   }
 
-  // Write config
-  writeConfig(bundle.config);
+  if (merge) {
+    const nextConfig = { ...readConfig(), ...effectiveBundle.config };
+    writeConfig(nextConfig);
 
-  // Write lockfile
-  writeLockfile(bundle.lockfile, resolveLockfilePath());
+    const existingLockfile = readLockfile();
+    writeLockfile(
+      {
+        lockfileVersion: 1,
+        servers: {
+          ...existingLockfile.servers,
+          ...effectiveBundle.lockfile.servers,
+        },
+      },
+      resolveLockfilePath(),
+    );
 
-  // Write vault (raw encrypted data)
-  if (bundle.vault) {
-    writeVault(bundle.vault);
-    summary.vaultImported = true;
+    if (effectiveBundle.vault) {
+      const existingVault = fs.existsSync(getVaultPath())
+        ? readVault()
+        : { version: 1 as const, servers: {} };
+      writeVault({
+        version: 1,
+        servers: {
+          ...existingVault.servers,
+          ...effectiveBundle.vault.servers,
+        },
+      });
+      summary.vaultImported = true;
+    }
+  } else {
+    writeConfig(effectiveBundle.config);
+    writeLockfile(effectiveBundle.lockfile, resolveLockfilePath());
+
+    if (effectiveBundle.vault) {
+      writeVault(effectiveBundle.vault);
+      summary.vaultImported = true;
+    }
   }
 
-  // Re-install plugins
-  if (bundle.plugins && bundle.plugins.length > 0) {
-    for (const pkg of bundle.plugins) {
+  if (effectiveBundle.plugins && effectiveBundle.plugins.length > 0) {
+    for (const pkg of effectiveBundle.plugins) {
       try {
         installPluginPackage(pkg);
         summary.pluginsInstalled++;

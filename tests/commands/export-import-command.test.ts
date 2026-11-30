@@ -4,8 +4,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildExportSummary } from "../../src/commands/export-command.js";
-import { buildImportReport } from "../../src/commands/import-command.js";
+import exportCommand, { buildExportSummary, parseExportFormat } from "../../src/commands/export-command.js";
+import importCommand, { buildImportReport } from "../../src/commands/import-command.js";
 import type { ExportBundle } from "../../src/core/export-import-service.js";
 
 const SAMPLE_BUNDLE: ExportBundle = {
@@ -70,5 +70,21 @@ describe("export/import JSON report helpers (v2.19.0)", () => {
       vaultImported: true,
       pluginsInstalled: 1,
     });
+  });
+
+  it("validates export formats and exposes selective filtering and merge flags", () => {
+    expect(parseExportFormat()).toBe("bundle");
+    expect(parseExportFormat("MCP-SERVERS")).toBe("mcp-servers");
+    expect(() => parseExportFormat("xml")).toThrow(/Invalid --format/);
+
+    expect(exportCommand.args?.server?.type).toBe("string");
+    expect(exportCommand.args?.exclude?.type).toBe("string");
+    expect(exportCommand.args?.format?.default).toBe("bundle");
+    expect(exportCommand.args?.["exit-code"]?.type).toBe("boolean");
+
+    expect(importCommand.args?.server?.type).toBe("string");
+    expect(importCommand.args?.exclude?.type).toBe("string");
+    expect(importCommand.args?.merge?.type).toBe("boolean");
+    expect(importCommand.args?.merge?.default).toBe(false);
   });
 });

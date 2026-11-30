@@ -1,7 +1,8 @@
 /**
  * import-command.ts
  * CLI command: `mcpman import <file>`
- * Restores mcpman config, lockfile, vault, and plugins from an export bundle.
+ * Restores mcpman config, lockfile, vault, and plugins from an export bundle,
+ * with optional `--server`, `--exclude`, and `--merge` controls.
  */
 
 import fs from "node:fs";
@@ -12,9 +13,11 @@ import pc from "picocolors";
 import {
   type ExportBundle,
   type ImportSummary,
+  filterExportBundle,
   importBundle,
   validateBundle,
 } from "../core/export-import-service.js";
+import { parseDoctorExcludeList } from "./doctor.js";
 
 export interface ImportCommandReport {
   file: string;
@@ -67,6 +70,19 @@ export default defineCommand({
       description: "Path to mcpman export JSON file",
       required: true,
     },
+    server: {
+      type: "string",
+      description: "Comma-separated server name(s) to import from the bundle",
+    },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server name(s) to exclude from the import",
+    },
+    merge: {
+      type: "boolean",
+      description: "Merge imported entries with existing config, lockfile, and vault",
+      default: false,
+    },
     yes: {
       type: "boolean",
       description: "Skip confirmation prompts",
@@ -103,13 +119,19 @@ export default defineCommand({
       failImport(`Invalid export bundle: ${error}`, asJson);
     }
 
-    const bundle = raw as ExportBundle;
+    const servers = parseDoctorExcludeList(args.server as string | undefined);
+    const excludeServers = parseDoctorExcludeList(args.exclude as string | undefined);
+    const merge = Boolean(args.merge);
+    const bundle = filterExportBundle(raw as ExportBundle, {
+      ...(servers.length > 0 ? { servers } : {}),
+      ...(excludeServers.length > 0 ? { excludeServers } : {}),
+    });
     const isDryRun = Boolean(args["dry-run"]);
     const baseReport = buildImportReport(filePath, bundle, isDryRun);
 
     if (!asJson) {
       console.log("");
-      console.log(pc.bold("Import summary:"));
+      console.log(pc.bold(merge ? "Import summary (merge mode):" : "Import summary:"));
       console.log(pc.dim(`  Source version: mcpman ${baseReport.sourceVersion}`));
       console.log(pc.dim(`  Exported at: ${baseReport.exportedAt}`));
       console.log(`  Config keys: ${pc.cyan(String(baseReport.configKeys))}`);
@@ -135,7 +157,9 @@ export default defineCommand({
         failImport("Pass --yes alongside --json when applying an import", true);
       }
       const confirmed = await p.confirm({
-        message: "This will overwrite existing config and lockfile. Continue?",
+        message: merge
+          ? "This will merge imported config and lockfile entries into existing state. Continue?"
+          : "This will overwrite existing config and lockfile. Continue?",
         initialValue: false,
       });
 
@@ -145,7 +169,7 @@ export default defineCommand({
       }
     }
 
-    const summary = importBundle(bundle, { dryRun: false });
+    const summary = importBundle(bundle, { dryRun: false, merge });
     if (asJson) {
       console.log(JSON.stringify(buildImportReport(filePath, bundle, false, summary), null, 2));
       return;

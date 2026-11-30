@@ -137,8 +137,8 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `plugin` | Manage mcpman plugins for custom registries (`add`, `remove`, `list`, `--json`) |
 | `registry` | Manage custom registry URLs (`list`, `add`, `remove`, `set-default`, `--json`) |
 | `notify` | Manage event webhooks and shell hooks (`add`, `remove`, `list`, `test`, `--json`) |
-| `export` | Export mcpman config, lockfile, vault, and plugins to a portable JSON file (`--stdout`, `--json`) |
-| `import` | Import mcpman config, lockfile, vault, and plugins from an export file (`--dry-run`, `--yes`, `--json`) |
+| `export` | Export mcpman state or `.mcp.json` (`--server`, `--exclude`, `--format`, `--exit-code`, `--stdout`, `--json`) |
+| `import` | Import mcpman config, lockfile, vault, and plugins (`--server`, `--exclude`, `--merge`, `--dry-run`, `--yes`, `--json`) |
 | `replay` | Replay a previous mcpman command from history (`--list`, `--limit`, `--json`) |
 | `serve` | Start mcpman as an MCP server (stdio transport) for AI agent use |
 | `dashboard` | Start the mcpman embedded web dashboard |
