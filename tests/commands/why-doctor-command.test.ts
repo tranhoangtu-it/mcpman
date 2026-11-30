@@ -7,6 +7,7 @@ import {
   resolveDoctorPluginSummary,
 } from "../../src/commands/doctor.js";
 import { filterServerStatuses, hasDeadServers } from "../../src/commands/status.js";
+import healthCommand, { summarizeHealth } from "../../src/commands/health.js";
 import { filterWhyResultsByClient, hasOrphanedServers } from "../../src/commands/why.js";
 import type { PluginHealthSummary } from "../../src/core/plugin-health-checker.js";
 import type { WhyResult } from "../../src/core/why-service.js";
@@ -163,5 +164,17 @@ describe("why and doctor command helpers", () => {
     const healthyOnly = filterServerStatuses(sample, { exclude: ["memory", "postgres"] });
     expect(hasDeadServers(healthyOnly)).toBe(false);
     expect(filterServerStatuses(healthyOnly, { onlyDead: true })).toEqual([]);
+  });
+
+  it("health command exposes --exclude and pairs cleanly with filterDoctorServers and summarizeHealth", () => {
+    expect(healthCommand.args?.exclude?.type).toBe("string");
+    const excluded = parseDoctorExcludeList(" memory , postgres ");
+    expect(excluded).toEqual(["memory", "postgres"]);
+
+    const summary = summarizeHealth([
+      { serverName: "github", status: "healthy", checks: [] },
+      { serverName: "fetch", status: "unknown", checks: [] },
+    ]);
+    expect(summary).toEqual({ total: 2, healthy: 1, unhealthy: 0, unknown: 1 });
   });
 });

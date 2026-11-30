@@ -13,6 +13,7 @@ import pc from "picocolors";
 import { checkServerHealth } from "../core/health-checker.js";
 import type { HealthResult, HealthStatus } from "../core/health-checker.js";
 import { getInstalledServers } from "../core/server-inventory.js";
+import { filterDoctorServers, parseDoctorExcludeList } from "./doctor.js";
 import { pad } from "./shared-helpers.js";
 
 // ── Formatting helpers ────────────────────────────────────────────────────────
@@ -141,6 +142,10 @@ export default defineCommand({
       type: "string",
       description: "Check a specific server by name",
     },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names to exclude from health checks",
+    },
     unhealthy: {
       type: "boolean",
       description: "Show only unhealthy servers in output",
@@ -197,6 +202,11 @@ export default defineCommand({
         }
         process.exit(1);
       }
+    }
+
+    const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
+    if (excludeList.length > 0) {
+      servers = filterDoctorServers(servers, undefined, excludeList);
     }
 
     if (servers.length === 0) {
