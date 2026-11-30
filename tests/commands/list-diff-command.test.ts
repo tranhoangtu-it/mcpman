@@ -9,10 +9,15 @@ describe("filterInstalledServerList", () => {
     { name: "postgres-db", clients: ["zed"] },
   ];
 
-  it("filters server entries case-insensitively by substring", () => {
+  it("filters server entries case-insensitively by substring and exclude list", () => {
     expect(filterInstalledServerList(sample)).toHaveLength(3);
     expect(filterInstalledServerList(sample, "  GIT ")).toEqual([sample[0]]);
     expect(filterInstalledServerList(sample, "none")).toEqual([]);
+    expect(filterInstalledServerList(sample, undefined, [" FETCH ", "missing"])).toEqual([
+      sample[0],
+      sample[2],
+    ]);
+    expect(filterInstalledServerList(sample, "git", ["github-mcp"])).toEqual([]);
   });
 });
 

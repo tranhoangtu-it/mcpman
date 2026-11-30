@@ -3,6 +3,7 @@ import pc from "picocolors";
 import { quickHealthProbe } from "../core/health-checker.js";
 import { getInstalledServers } from "../core/server-inventory.js";
 import { json } from "../utils/logger.js";
+import { parseDoctorExcludeList } from "./doctor.js";
 import { CLIENT_DISPLAY, pad, truncate } from "./shared-helpers.js";
 
 const STATUS_ICON = {
@@ -14,10 +15,17 @@ const STATUS_ICON = {
 export function filterInstalledServerList<T extends { name: string }>(
   servers: T[],
   query?: string,
+  exclude: string[] = [],
 ): T[] {
   const needle = query?.trim().toLowerCase();
-  if (!needle) return servers;
-  return servers.filter((s) => s.name.toLowerCase().includes(needle));
+  const excluded = new Set(exclude.map((name) => name.trim().toLowerCase()).filter(Boolean));
+  if (!needle && excluded.size === 0) return servers;
+  return servers.filter((s) => {
+    const lowerName = s.name.toLowerCase();
+    if (excluded.has(lowerName)) return false;
+    if (needle && !lowerName.includes(needle)) return false;
+    return true;
+  });
 }
 
 export default defineCommand({
@@ -34,6 +42,10 @@ export default defineCommand({
       type: "string",
       description: "Filter by server name substring",
     },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names to exclude",
+    },
     offline: {
       type: "boolean",
       description: "Skip live health probes and report config inventory immediately",
@@ -48,7 +60,8 @@ export default defineCommand({
   async run({ args }) {
     const allServers = await getInstalledServers(args.client);
     const serverFilter = typeof args.server === "string" ? args.server.trim() : "";
-    const servers = filterInstalledServerList(allServers, serverFilter);
+    const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
+    const servers = filterInstalledServerList(allServers, serverFilter, excludeList);
 
     if (servers.length === 0) {
       if (args.json) {
@@ -57,9 +70,10 @@ export default defineCommand({
       }
       const clientFilter = args.client ? ` for client "${args.client}"` : "";
       const nameFilter = serverFilter ? ` matching "${serverFilter}"` : "";
+      const excludeFilter = excludeList.length > 0 ? ` (excluding ${excludeList.join(", ")})` : "";
       console.log(
         pc.dim(
-          `No MCP servers installed${clientFilter}${nameFilter}. Run ${pc.cyan("mcpman install <server>")} to get started.`,
+          `No MCP servers installed${clientFilter}${nameFilter}${excludeFilter}. Run ${pc.cyan("mcpman install <server>")} to get started.`,
         ),
       );
       return;

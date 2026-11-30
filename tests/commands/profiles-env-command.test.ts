@@ -10,7 +10,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("profiles & env JSON list builders (v2.23.0)", () => {
   it("builds structured JSON report for profiles", () => {
-    expect(APP_VERSION).toBe("2.37.0");
+    expect(APP_VERSION).toBe("2.38.0");
     expect(buildProfilesListJson([])).toEqual({ count: 0, profiles: [] });
 
     const out = buildProfilesListJson([
