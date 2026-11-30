@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   auditCommand,
   filterAuditTargets,
+  formatAuditMarkdown,
   summarizeAuditReports,
 } from "../../src/commands/audit.js";
 import { filterDoctorServers, parseDoctorExcludeList } from "../../src/commands/doctor.js";
@@ -80,5 +81,66 @@ describe("filterAuditTargets and audit --exclude", () => {
     expect(Object.keys(remaining)).toEqual(["github", "postgres"]);
     expect(filterAuditTargets(lockServers, "memory", excludeList)).toEqual({});
     expect(Object.keys(filterAuditTargets(lockServers, "github", excludeList))).toEqual(["github"]);
+  });
+});
+
+describe("audit — formatAuditMarkdown", () => {
+  it("formats Markdown table escaping pipes/newlines and handles non-npm sources", () => {
+    const md = formatAuditMarkdown([
+      makeReport({
+        server: "edge|npm",
+        source: "npm",
+        score: 40,
+        riskLevel: "HIGH",
+        vulnerabilities: [
+          { severity: "critical", title: "Prototype\nPollution | CVE-1" },
+          { severity: "moderate", title: "ReDoS" },
+        ],
+      }),
+      makeReport({
+        server: "local-py",
+        source: "local",
+        score: null,
+        riskLevel: "UNKNOWN",
+        vulnerabilities: [],
+      }),
+      makeReport({
+        server: "safe-srv",
+        source: "npm",
+        score: 95,
+        riskLevel: "LOW",
+        vulnerabilities: [],
+      }),
+    ]);
+
+    expect(md).toContain("## mcpman Security Audit Report");
+    expect(md).toContain("- **Servers Scanned:** `3` (`2` npm, `1` non-npm)");
+    expect(md).toContain("- **Servers With Issues:** `1`");
+    expect(md).toContain(
+      "- **Vulnerabilities:** `2` (`1` critical, `0` high, `1` moderate, `0` low)",
+    );
+    expect(md).toContain("| Server | Source | Score | Risk | Vulnerabilities |");
+    expect(md).toContain(
+      "| `edge\\|npm` | `npm` | `40/100` | `HIGH` | [critical] Prototype Pollution \\| CVE-1; [moderate] ReDoS |",
+    );
+    expect(md).toContain("| `local-py` | `local` | `—` | `UNKNOWN` | non-npm (unverified) |");
+    expect(md).toContain("| `safe-srv` | `npm` | `95/100` | `LOW` | none |");
+  });
+
+  it("supports summaryOnly mode without table and handles empty reports", () => {
+    const summaryMd = formatAuditMarkdown([makeReport({ server: "a" })], { summaryOnly: true });
+    expect(summaryMd).toContain("## mcpman Security Audit Report");
+    expect(summaryMd).toContain("- **Servers Scanned:** `1` (`1` npm, `0` non-npm)");
+    expect(summaryMd).not.toContain("| Server | Source |");
+
+    const emptyMd = formatAuditMarkdown([]);
+    expect(emptyMd).toContain("- **Servers Scanned:** `0` (`0` npm, `0` non-npm)");
+    expect(emptyMd).toContain("No MCP servers scanned or matching the current filter.");
+  });
+
+  it("exposes markdown, output, and summary-only CLI flags on auditCommand", () => {
+    expect("markdown" in (auditCommand.args ?? {})).toBe(true);
+    expect("output" in (auditCommand.args ?? {})).toBe(true);
+    expect("summary-only" in (auditCommand.args ?? {})).toBe(true);
   });
 });

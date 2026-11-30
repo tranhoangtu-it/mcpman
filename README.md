@@ -64,7 +64,7 @@ mcpman install
 - **Lockfile.** `mcpman init` creates `mcpman.lock`. `mcpman install` with no arguments restores from it, and `rollback` restores a previous snapshot.
 - **Drift detection.** `mcpman sync` shows a diff table of what is missing or extra in each client, with `--dry-run`, `--remove`, and `--source <client>` to use one client as the source of truth.
 - **Secrets vault.** `mcpman secrets` stores encrypted secrets, and `mcpman run` starts a server with the secrets injected.
-- **Diagnostics.** `doctor` (`--unhealthy`, `--exclude`, `--no-plugins`), `why` (`--client`, `--orphaned`, `--exit-code`), `status` (`--exclude`, `--only-dead`, `--only-alive`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`), `health` (`--exclude`, `--concurrency`, `--unhealthy`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`), `test`, `bench` (JSON-RPC initialize latency), and `audit` (security vulnerabilities, trust scores, `--exclude`, `--only-vulnerable`, `--sarif` CI output, and `--fail-on` severity gate).
+- **Diagnostics.** `doctor` (`--unhealthy`, `--exclude`, `--no-plugins`), `why` (`--client`, `--orphaned`, `--exit-code`), `status` (`--exclude`, `--only-dead`, `--only-alive`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`), `health` (`--exclude`, `--concurrency`, `--unhealthy`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`), `test`, `bench` (JSON-RPC initialize latency), and `audit` (security vulnerabilities, trust scores, `--exclude`, `--only-vulnerable`, `--sarif` CI output, `--markdown`, `-o/--output`, `--summary-only`, and `--fail-on` severity gate).
 - **Version control.** `outdated`, `update`, `pin`, and `rollback`.
 - **Team sharing.** `mcpman team` manages a shared config in `.mcpman/team.json`.
 - **Runs as an MCP server itself.** `mcpman serve` exposes mcpman over stdio for AI agents.
@@ -110,7 +110,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `health` | Real-time health monitoring dashboard for installed MCP servers (`--exclude`, `--unhealthy`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--concurrency`, `--json`) |
 | `test` | Test MCP server connectivity and capabilities |
 | `bench` | Benchmark MCP server latency (JSON-RPC initialize) |
-| `audit` | Scan installed MCP servers for security vulnerabilities and trust scores (`--exclude`, `--only-vulnerable`, `--fail-on`, `--sarif`, `--json`) |
+| `audit` | Scan installed MCP servers for security vulnerabilities and trust scores (`--exclude`, `--only-vulnerable`, `--fail-on`, `--sarif`, `--markdown`, `-o/--output`, `--summary-only`, `--json`) |
 | `validate` | Validate lockfile and client configs against expected schema (`--json`, `--only-failed`) |
 | `outdated` | Check installed MCP servers for newer versions available on the registry (`--server`, `--type`, `--exclude`, `--sort`, `--fail-on`, `--markdown`, `-o/--output`, `--summary-only`, `--outdated`, `--exit-code`, `--json`) |
 | `update` | Check for and apply updates to installed MCP servers (`--check`, `--only-outdated`, `--type`, `--sort`, `--fail-on`, `--exclude`, `--exit-code`, `--json`) |

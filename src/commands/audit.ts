@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { defineCommand } from "citty";
 import { createSpinner } from "nanospinner";
@@ -79,6 +81,63 @@ export function summarizeAuditReports(reports: SecurityReport[]): AuditSummary {
     withIssues,
     vulnerabilities,
   };
+}
+
+function escapeMarkdownCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\r", "").replaceAll("\n", " ");
+}
+
+/**
+ * Formats security audit reports as a GitHub-Flavored Markdown table.
+ */
+export function formatAuditMarkdown(
+  reports: SecurityReport[],
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const summary = summarizeAuditReports(reports);
+  const v = summary.vulnerabilities;
+  const totalVulns = v.critical + v.high + v.moderate + v.low;
+  const lines: string[] = [
+    "## mcpman Security Audit Report",
+    "",
+    `- **Servers Scanned:** \`${summary.total}\` (\`${summary.npmCount}\` npm, \`${summary.nonNpmCount}\` non-npm)`,
+    `- **Servers With Issues:** \`${summary.withIssues}\``,
+    `- **Vulnerabilities:** \`${totalVulns}\` (\`${v.critical}\` critical, \`${v.high}\` high, \`${v.moderate}\` moderate, \`${v.low}\` low)`,
+    "",
+  ];
+
+  if (options.summaryOnly) {
+    return lines.join("\n");
+  }
+
+  if (reports.length === 0) {
+    lines.push("No MCP servers scanned or matching the current filter.", "");
+    return lines.join("\n");
+  }
+
+  lines.push("| Server | Source | Score | Risk | Vulnerabilities |");
+  lines.push("|---|---|---:|---|---|");
+  for (const r of reports) {
+    const scoreText = r.score !== null ? `${r.score}/100` : "—";
+    const vulnText =
+      r.source !== "npm"
+        ? "non-npm (unverified)"
+        : r.vulnerabilities.length > 0
+          ? r.vulnerabilities
+              .map((vuln) => `[${vuln.severity}] ${escapeMarkdownCell(vuln.title)}`)
+              .join("; ")
+          : "none";
+    lines.push(
+      `| \`${escapeMarkdownCell(r.server)}\` | \`${escapeMarkdownCell(r.source)}\` | \`${scoreText}\` | \`${r.riskLevel}\` | ${vulnText} |`,
+    );
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+function writeAuditOutputFile(outputPath: string, content: string): void {
+  mkdirSync(dirname(resolve(outputPath)), { recursive: true });
+  writeFileSync(outputPath, `${content}\n`, "utf-8");
 }
 
 /** Filter audit reports to servers with one or more reported vulnerabilities. */
@@ -178,6 +237,21 @@ export const auditCommand = defineCommand({
       description: "Output SARIF 2.1.0 report for CI code scanning",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output Markdown audit report",
+      default: false,
+    },
+    output: {
+      type: "string",
+      description: "Write --json, --sarif, --markdown, or summary report to file",
+      alias: "o",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only summary counts",
+      default: false,
+    },
     "fail-on": {
       type: "string",
       description: "Exit 1 if any finding meets severity threshold (low|medium|high|critical)",
@@ -199,9 +273,22 @@ export const auditCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const quiet = Boolean(args.json || args.sarif);
+    const asJson = Boolean(args.json);
+    const asSarif = Boolean(args.sarif);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath = (args.output as string | undefined)?.trim();
+
+    if ([asJson, asSarif, asMarkdown].filter(Boolean).length > 1) {
+      console.error(pc.red("Options --json, --sarif, and --markdown cannot be used together."));
+      process.exit(1);
+    }
+
+    const quiet = asJson || asSarif || asMarkdown;
     const failError = (message: string): never => {
-      if (args.json) {
+      if (asJson) {
         console.log(JSON.stringify({ error: message }, null, 2));
       } else {
         console.error(pc.red(message));
@@ -224,18 +311,57 @@ export const auditCommand = defineCommand({
     const lockfile = readLockfile();
     const { servers } = lockfile;
 
+    const emitEmptyAudit = (emptyMessage: string): void => {
+      if (asSarif) {
+        const sarifPayload = JSON.stringify(formatAuditSarif([]), null, 2);
+        if (outputPath) {
+          writeAuditOutputFile(outputPath, sarifPayload);
+          console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+        } else {
+          console.log(sarifPayload);
+        }
+        return;
+      }
+      if (asJson) {
+        const jsonPayload = summaryOnly ? JSON.stringify(summarizeAuditReports([]), null, 2) : "[]";
+        if (outputPath) {
+          writeAuditOutputFile(outputPath, jsonPayload);
+          console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+        } else {
+          console.log(jsonPayload);
+        }
+        return;
+      }
+      if (asMarkdown) {
+        const mdPayload = formatAuditMarkdown([], { summaryOnly });
+        if (outputPath) {
+          writeAuditOutputFile(outputPath, mdPayload);
+          console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+        } else {
+          console.log(mdPayload);
+        }
+        return;
+      }
+      if (summaryOnly) {
+        const line =
+          "Summary: 0 server(s) scanned | 0 with issues | all clear (0 critical, 0 high, 0 moderate, 0 low)";
+        if (outputPath) {
+          writeAuditOutputFile(outputPath, line);
+          console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+        } else {
+          console.log(line);
+        }
+        return;
+      }
+      if (outputPath) {
+        writeAuditOutputFile(outputPath, formatAuditMarkdown([]));
+        console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+      }
+      console.log(pc.dim(emptyMessage));
+    };
+
     if (Object.keys(servers).length === 0) {
-      if (args.sarif) {
-        console.log(JSON.stringify(formatAuditSarif([]), null, 2));
-        return;
-      }
-      if (args.json) {
-        console.log("[]");
-        return;
-      }
-      console.log(
-        pc.dim("\n  No MCP servers installed. Run mcpman install <server> to get started.\n"),
-      );
+      emitEmptyAudit("\n  No MCP servers installed. Run mcpman install <server> to get started.\n");
       return;
     }
 
@@ -247,15 +373,7 @@ export const auditCommand = defineCommand({
     const targets = filterAuditTargets(servers, args.server as string | undefined, excludeList);
 
     if (Object.keys(targets).length === 0) {
-      if (args.sarif) {
-        console.log(JSON.stringify(formatAuditSarif([]), null, 2));
-        return;
-      }
-      if (args.json) {
-        console.log("[]");
-        return;
-      }
-      console.log(pc.dim("\n  No MCP servers matched audit filters.\n"));
+      emitEmptyAudit("\n  No MCP servers matched audit filters.\n");
       return;
     }
 
@@ -281,20 +399,71 @@ export const auditCommand = defineCommand({
     const shouldFail = Boolean(failThreshold && exceedsFailThreshold(reports, failThreshold));
     const visibleReports = filterVulnerableReports(reports, onlyVulnerable);
 
-    if (args.sarif) {
-      console.log(JSON.stringify(formatAuditSarif(visibleReports), null, 2));
+    if (asSarif) {
+      const sarifPayload = JSON.stringify(formatAuditSarif(visibleReports), null, 2);
+      if (outputPath) {
+        writeAuditOutputFile(outputPath, sarifPayload);
+        console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+      } else {
+        console.log(sarifPayload);
+      }
       if (shouldFail) {
         process.exit(1);
       }
       return;
     }
 
-    if (args.json) {
-      console.log(JSON.stringify(visibleReports, null, 2));
+    if (asJson) {
+      const jsonPayload = summaryOnly
+        ? JSON.stringify(summarizeAuditReports(visibleReports), null, 2)
+        : JSON.stringify(visibleReports, null, 2);
+      if (outputPath) {
+        writeAuditOutputFile(outputPath, jsonPayload);
+        console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+      } else {
+        console.log(jsonPayload);
+      }
       if (shouldFail) {
         process.exit(1);
       }
       return;
+    }
+
+    if (asMarkdown) {
+      const mdPayload = formatAuditMarkdown(visibleReports, { summaryOnly });
+      if (outputPath) {
+        writeAuditOutputFile(outputPath, mdPayload);
+        console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+      } else {
+        console.log(mdPayload);
+      }
+      if (shouldFail) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    if (summaryOnly) {
+      const s = summarizeAuditReports(visibleReports);
+      const v = s.vulnerabilities;
+      const line =
+        `Summary: ${s.total} server(s) scanned | ${s.withIssues} with issues ` +
+        `(${v.critical} critical, ${v.high} high, ${v.moderate} moderate, ${v.low} low)`;
+      if (outputPath) {
+        writeAuditOutputFile(outputPath, line);
+        console.log(pc.green(`✓ Audit report written to ${outputPath}`));
+      } else {
+        console.log(line);
+      }
+      if (shouldFail) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    if (outputPath) {
+      writeAuditOutputFile(outputPath, formatAuditMarkdown(visibleReports));
+      console.log(pc.green(`✓ Audit report written to ${outputPath}`));
     }
 
     console.log(pc.bold("\n  mcpman audit\n"));
