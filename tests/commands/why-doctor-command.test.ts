@@ -6,6 +6,7 @@ import {
   parseDoctorExcludeList,
   resolveDoctorPluginSummary,
 } from "../../src/commands/doctor.js";
+import { filterServerStatuses, hasDeadServers } from "../../src/commands/status.js";
 import { filterWhyResultsByClient, hasOrphanedServers } from "../../src/commands/why.js";
 import type { PluginHealthSummary } from "../../src/core/plugin-health-checker.js";
 import type { WhyResult } from "../../src/core/why-service.js";
@@ -143,5 +144,24 @@ describe("why and doctor command helpers", () => {
     expect(filterDoctorServers(installed, "postgres", ["memory"]).map((s) => s.name)).toEqual([
       "postgres",
     ]);
+  });
+
+  it("filterServerStatuses and hasDeadServers support --exclude and --only-dead cleanly", () => {
+    const sample = [
+      { name: "github", alive: true, pid: 101, uptimeMs: 1200, responseTimeMs: 12 },
+      { name: "memory", alive: false, pid: null, uptimeMs: null, responseTimeMs: null, error: "exited" },
+      { name: "postgres", alive: false, pid: null, uptimeMs: null, responseTimeMs: null, error: "timeout" },
+    ];
+
+    const remaining = filterServerStatuses(sample, { exclude: ["postgres"] });
+    expect(remaining.map((s) => s.name)).toEqual(["github", "memory"]);
+    expect(hasDeadServers(remaining)).toBe(true);
+
+    const deadOnly = filterServerStatuses(remaining, { onlyDead: true });
+    expect(deadOnly.map((s) => s.name)).toEqual(["memory"]);
+
+    const healthyOnly = filterServerStatuses(sample, { exclude: ["memory", "postgres"] });
+    expect(hasDeadServers(healthyOnly)).toBe(false);
+    expect(filterServerStatuses(healthyOnly, { onlyDead: true })).toEqual([]);
   });
 });

@@ -8,6 +8,7 @@ import { createSpinner } from "nanospinner";
 import pc from "picocolors";
 import { getServerStatuses } from "../core/status-checker.js";
 import type { ServerStatus } from "../core/status-checker.js";
+import { parseDoctorExcludeList } from "./doctor.js";
 import { pad } from "./shared-helpers.js";
 
 function formatStatus(s: ServerStatus): string {
@@ -43,6 +44,19 @@ export function hasDeadServers(statuses: ServerStatus[]): boolean {
   return statuses.some((s) => !s.alive);
 }
 
+export function filterServerStatuses(
+  statuses: ServerStatus[],
+  options: { exclude?: string[]; onlyDead?: boolean } = {},
+): ServerStatus[] {
+  const excludeSet =
+    options.exclude && options.exclude.length > 0 ? new Set(options.exclude) : undefined;
+  return statuses.filter((s) => {
+    if (excludeSet?.has(s.name)) return false;
+    if (options.onlyDead && s.alive) return false;
+    return true;
+  });
+}
+
 // ── Command ────────────────────────────────────────────────────────────────────
 
 export default defineCommand({
@@ -54,6 +68,15 @@ export default defineCommand({
     server: {
       type: "string",
       description: "Check a specific server by name",
+    },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names to exclude from status checks",
+    },
+    "only-dead": {
+      type: "boolean",
+      description: "Show only dead/unreachable servers in output",
+      default: false,
     },
     "exit-code": {
       type: "boolean",
@@ -69,12 +92,16 @@ export default defineCommand({
   async run({ args }) {
     const asJson = Boolean(args.json);
     const exitCode = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
+    const onlyDead = Boolean(args["only-dead"] ?? (args as Record<string, unknown>).onlyDead);
+    const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
     const label = args.server ? `Probing ${args.server}...` : "Probing all servers...";
     const spinner = asJson ? null : createSpinner(label).start();
 
     let statuses: ServerStatus[];
     try {
-      statuses = await getServerStatuses(args.server);
+      statuses = filterServerStatuses(await getServerStatuses(args.server), {
+        exclude: excludeList,
+      });
     } catch (err) {
       if (spinner) {
         spinner.error({ text: "Status check failed" });
@@ -86,9 +113,10 @@ export default defineCommand({
     }
 
     spinner?.success({ text: `Checked ${statuses.length} server(s)` });
+    const visibleStatuses = filterServerStatuses(statuses, { onlyDead });
 
     if (asJson) {
-      console.log(formatStatusJson(statuses));
+      console.log(formatStatusJson(visibleStatuses));
       if (exitCode && hasDeadServers(statuses)) {
         process.exit(1);
       }
@@ -101,7 +129,11 @@ export default defineCommand({
     }
 
     console.log(pc.bold("\n  mcpman status\n"));
-    printTable(statuses);
+    if (visibleStatuses.length > 0) {
+      printTable(visibleStatuses);
+    } else if (onlyDead) {
+      console.log(pc.green("  All checked servers are alive."));
+    }
 
     const alive = statuses.filter((s) => s.alive).length;
     const dead = statuses.length - alive;
