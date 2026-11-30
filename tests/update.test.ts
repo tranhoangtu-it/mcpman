@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { filterUpdateEntries } from "../src/commands/update.js";
+import { filterUpdateEntries, shouldFailUpdateCheck } from "../src/commands/update.js";
 import { compareVersions, checkVersion, checkAllVersions } from "../src/core/version-checker.js";
 import {
   readUpdateCache,
@@ -314,5 +314,17 @@ describe("filterUpdateEntries", () => {
     expect(
       filterUpdateEntries(sample, true, ["legacy-srv"]).map((u) => u.server),
     ).toEqual(["active-srv"]);
+    expect(
+      filterUpdateEntries(sample, false, [], "minor").map((u) => u.server),
+    ).toEqual(["active-srv"]);
+    expect(
+      filterUpdateEntries(sample, false, ["legacy-srv"], "major").map((u) => u.server),
+    ).toEqual([]);
+
+    expect(shouldFailUpdateCheck(sample, true)).toBe(true);
+    expect(shouldFailUpdateCheck([sample[2]], true)).toBe(false);
+    expect(shouldFailUpdateCheck([sample[1]], false, "major")).toBe(false);
+    expect(shouldFailUpdateCheck([sample[1]], false, "minor")).toBe(true);
+    expect(shouldFailUpdateCheck([sample[0]], false, "patch")).toBe(true);
   });
 });

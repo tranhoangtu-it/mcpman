@@ -7,6 +7,15 @@ import { applyServerUpdate } from "../core/server-updater.js";
 import { writeUpdateCache } from "../core/update-notifier.js";
 import { type UpdateInfo, checkAllVersions } from "../core/version-checker.js";
 import { parseDoctorExcludeList } from "./doctor.js";
+import {
+  type OutdatedSortField,
+  type UpdateTypeFilter,
+  exceedsOutdatedFailOn,
+  parseFailOnUpdateType,
+  parseOutdatedSort,
+  parseUpdateTypeFilter,
+  sortOutdatedResults,
+} from "./outdated.js";
 
 async function loadClients(): Promise<ClientHandler[]> {
   try {
@@ -45,17 +54,23 @@ export function filterUpdateEntries(
   updates: UpdateInfo[],
   onlyOutdated: boolean,
   exclude: string[] = [],
+  typeFilter?: UpdateTypeFilter,
 ): UpdateInfo[] {
   const excludedSet = new Set(exclude.map((name) => name.trim().toLowerCase()).filter(Boolean));
   return updates.filter((u) => {
     if (excludedSet.has(u.server.toLowerCase())) return false;
     if (onlyOutdated && !u.hasUpdate) return false;
+    if (typeFilter && (!u.hasUpdate || u.updateType !== typeFilter)) return false;
     return true;
   });
 }
 
-export function shouldFailUpdateCheck(updates: UpdateInfo[], exitCode: boolean): boolean {
-  return exitCode && updates.some((u) => u.hasUpdate);
+export function shouldFailUpdateCheck(
+  updates: UpdateInfo[],
+  exitCode: boolean,
+  failOn?: UpdateTypeFilter,
+): boolean {
+  return (exitCode && updates.some((u) => u.hasUpdate)) || exceedsOutdatedFailOn(updates, failOn);
 }
 
 export default defineCommand({
@@ -72,6 +87,18 @@ export default defineCommand({
     exclude: {
       type: "string",
       description: "Comma-separated server names to exclude from update checks",
+    },
+    type: {
+      type: "string",
+      description: "Filter updates by semver bump type (major|minor|patch)",
+    },
+    sort: {
+      type: "string",
+      description: "Sort results by field (type|name)",
+    },
+    "fail-on": {
+      type: "string",
+      description: "Exit 1 when an update meets or exceeds threshold (major|minor|patch)",
     },
     check: {
       type: "boolean",
@@ -105,6 +132,26 @@ export default defineCommand({
       args["only-outdated"] ?? (args as Record<string, unknown>).onlyOutdated,
     );
     const exitCode = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
+
+    let typeFilter: UpdateTypeFilter | undefined;
+    let sortField: OutdatedSortField | undefined;
+    let failOn: UpdateTypeFilter | undefined;
+    try {
+      typeFilter = parseUpdateTypeFilter(args.type as string | undefined);
+      sortField = parseOutdatedSort(args.sort as string | undefined);
+      failOn = parseFailOnUpdateType(
+        (args["fail-on"] ?? (args as Record<string, unknown>).failOn) as string | undefined,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else {
+        console.error(msg);
+      }
+      process.exit(1);
+    }
+
     const lockfile = readLockfile();
     const servers = lockfile.servers;
 
@@ -157,12 +204,15 @@ export default defineCommand({
     }
     spinner?.stop(`Checked ${updates.length} server(s)`);
 
-    const visibleUpdates = filterUpdateEntries(updates, onlyOutdated, excludeList);
+    const filteredUpdates = filterUpdateEntries(updates, onlyOutdated, excludeList, typeFilter);
+    const visibleUpdates = sortField
+      ? sortOutdatedResults(filteredUpdates, sortField)
+      : filteredUpdates;
 
     // JSON output mode
     if (asJson) {
       console.log(JSON.stringify(visibleUpdates, null, 2));
-      if (shouldFailUpdateCheck(updates, exitCode)) {
+      if (shouldFailUpdateCheck(visibleUpdates, exitCode, failOn)) {
         process.exit(1);
       }
       return;
@@ -170,10 +220,13 @@ export default defineCommand({
 
     printTable(visibleUpdates);
 
-    const outdated = updates.filter((u) => u.hasUpdate);
+    const outdated = visibleUpdates.filter((u) => u.hasUpdate);
 
     if (outdated.length === 0) {
       console.log(pc.green("  All servers are up to date."));
+      if (shouldFailUpdateCheck(visibleUpdates, exitCode, failOn)) {
+        process.exit(1);
+      }
       return;
     }
 
@@ -181,7 +234,7 @@ export default defineCommand({
       console.log(
         pc.yellow(`  ${outdated.length} update(s) available. Run mcpman update to apply.`),
       );
-      if (shouldFailUpdateCheck(updates, exitCode)) {
+      if (shouldFailUpdateCheck(visibleUpdates, exitCode, failOn)) {
         process.exit(1);
       }
       return;

@@ -115,7 +115,7 @@ describe("createExportBundle()", () => {
     writeLockfile({ lockfileVersion: 1, servers: { "test-server": { version: "1.0.0" } } } as any);
 
     const bundle = createExportBundle();
-    expect(bundle.mcpmanVersion).toBe("2.43.0");
+    expect(bundle.mcpmanVersion).toBe("2.44.0");
     expect(bundle.exportedAt).toBeTruthy();
     expect(bundle.config.defaultClient).toBe("cursor");
     expect(bundle.lockfile.servers["test-server"]).toBeDefined();
@@ -376,7 +376,7 @@ describe("importBundle()", () => {
     expect(Object.keys(allBundle.lockfile.servers)).toEqual(["alpha", "remote", "skipped"]);
 
     const mergeIncoming: ExportBundle = {
-      mcpmanVersion: "2.43.0",
+      mcpmanVersion: "2.44.0",
       exportedAt: "2026-11-30T12:00:00Z",
       config: { telemetry: false } as any,
       lockfile: {
