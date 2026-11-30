@@ -1,14 +1,22 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { filterVulnerableReports } from "../../src/commands/audit.js";
 import { parseOptionalPositiveMs, shouldFailBenchSlo } from "../../src/commands/bench.js";
 import { filterUpdateEntries, shouldFailUpdateCheck } from "../../src/commands/update.js";
 import { buildUpgradeReportJson } from "../../src/commands/upgrade.js";
-import { filterValidationResults, summarizeValidation } from "../../src/commands/validate.js";
+import {
+  filterValidationResults,
+  formatValidateMarkdown,
+  summarizeValidation,
+  writeValidateOutputFile,
+} from "../../src/commands/validate.js";
 import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
-  it("reports v2.48.0 version and builds UpgradeReportJson cleanly", () => {
-    expect(APP_VERSION).toBe("2.48.0");
+  it("reports v2.49.0 version and builds UpgradeReportJson cleanly", () => {
+    expect(APP_VERSION).toBe("2.49.0");
     expect(buildUpgradeReportJson("2.30.0", "2.30.0", true, false)).toEqual({
       currentVersion: "2.30.0",
       latestVersion: "2.30.0",
@@ -16,9 +24,9 @@ describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
       checkOnly: true,
       upgraded: false,
     });
-    expect(buildUpgradeReportJson("2.30.0", "2.48.0", false, true)).toEqual({
+    expect(buildUpgradeReportJson("2.30.0", "2.49.0", false, true)).toEqual({
       currentVersion: "2.30.0",
-      latestVersion: "2.48.0",
+      latestVersion: "2.49.0",
       updateAvailable: true,
       checkOnly: false,
       upgraded: true,
@@ -119,5 +127,41 @@ describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
     expect(filterVulnerableReports(reports, false)).toHaveLength(2);
     expect(filterVulnerableReports(reports, true).map((r) => r.server)).toEqual(["vuln-srv"]);
     expect(filterVulnerableReports([reports[0]], true)).toEqual([]);
+  });
+
+  it("formatValidateMarkdown and writeValidateOutputFile render reports and handle filtering cleanly", () => {
+    const allEntries = [
+      { file: "mcpman.lock", valid: true, errors: [] },
+      { file: "cursor|cfg.json", valid: false, errors: ["invalid|JSON\nline 2"] },
+    ];
+    const fullMd = formatValidateMarkdown(allEntries);
+    expect(fullMd).toContain("## mcpman Validation Report");
+    expect(fullMd).toContain("- **Files Checked:** `2`");
+    expect(fullMd).toContain("- **Passed:** `1`");
+    expect(fullMd).toContain("- **Failed:** `1`");
+    expect(fullMd).toContain("- **Status:** `INVALID`");
+    expect(fullMd).toContain("| `mcpman.lock` | `PASS` | — |");
+    expect(fullMd).toContain("| `cursor\\|cfg.json` | `FAIL` | invalid\\|JSON line 2 |");
+
+    const summaryOnlyMd = formatValidateMarkdown(allEntries, { summaryOnly: true });
+    expect(summaryOnlyMd).toContain("- **Status:** `INVALID`");
+    expect(summaryOnlyMd).not.toContain("| Target | Status |");
+
+    const emptyFilteredMd = formatValidateMarkdown([], {
+      allResults: [{ file: "mcpman.lock", valid: true, errors: [] }],
+    });
+    expect(emptyFilteredMd).toContain("- **Status:** `VALID`");
+    expect(emptyFilteredMd).toContain("No validation entries matched the current filter.");
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "mcpman-validate-md-"));
+    try {
+      const outPath = join(tmpDir, "nested", "validate.md");
+      writeValidateOutputFile(outPath, fullMd);
+      const written = readFileSync(outPath, "utf-8");
+      expect(written).toContain("## mcpman Validation Report");
+      expect(written.endsWith("\n")).toBe(true);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
