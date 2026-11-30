@@ -10,7 +10,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("alias & group JSON list builders (v2.20.0)", () => {
   it("builds structured JSON report for aliases", () => {
-    expect(APP_VERSION).toBe("2.42.0");
+    expect(APP_VERSION).toBe("2.43.0");
     expect(buildAliasListJson([])).toEqual({ count: 0, aliases: [] });
     expect(
       buildAliasListJson([

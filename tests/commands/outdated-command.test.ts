@@ -6,7 +6,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { filterOutdatedResults } from "../../src/commands/outdated.js";
+import {
+  exceedsOutdatedFailOn,
+  filterOutdatedResults,
+  parseFailOnUpdateType,
+  parseOutdatedSort,
+  sortOutdatedResults,
+} from "../../src/commands/outdated.js";
 import { checkAllVersions, compareVersions } from "../../src/core/version-checker.js";
 import type { LockfileData } from "../../src/core/lockfile.js";
 
@@ -211,5 +217,71 @@ describe("filterOutdatedResults helper", () => {
         type: "minor",
       }).map((r) => r.server),
     ).toEqual(["api-srv"]);
+  });
+
+  it("sorts outdated results by type severity or name and evaluates --fail-on gates", () => {
+    expect(parseOutdatedSort(undefined)).toBeUndefined();
+    expect(parseOutdatedSort("type")).toBe("type");
+    expect(parseOutdatedSort("NAME")).toBe("name");
+    expect(() => parseOutdatedSort("invalid")).toThrow("Invalid --sort value");
+
+    expect(parseFailOnUpdateType(undefined)).toBeUndefined();
+    expect(parseFailOnUpdateType("MINOR")).toBe("minor");
+    expect(() => parseFailOnUpdateType("critical")).toThrow("Invalid --fail-on value");
+
+    const entries = [
+      {
+        server: "zeta",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "1.0.1",
+        hasUpdate: true,
+        updateType: "patch" as const,
+      },
+      {
+        server: "alpha",
+        source: "npm" as const,
+        currentVersion: "2.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: false,
+        updateType: "none" as const,
+      },
+      {
+        server: "beta",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: true,
+        updateType: "major" as const,
+      },
+      {
+        server: "gamma",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "1.2.0",
+        hasUpdate: true,
+        updateType: "minor" as const,
+      },
+    ];
+
+    expect(sortOutdatedResults(entries, "type").map((r) => r.server)).toEqual([
+      "beta",
+      "gamma",
+      "zeta",
+      "alpha",
+    ]);
+    expect(sortOutdatedResults(entries, "name").map((r) => r.server)).toEqual([
+      "alpha",
+      "beta",
+      "gamma",
+      "zeta",
+    ]);
+
+    expect(exceedsOutdatedFailOn(entries, "major")).toBe(true);
+    expect(exceedsOutdatedFailOn([entries[3], entries[0]], "major")).toBe(false);
+    expect(exceedsOutdatedFailOn([entries[3], entries[0]], "minor")).toBe(true);
+    expect(exceedsOutdatedFailOn([entries[0], entries[1]], "minor")).toBe(false);
+    expect(exceedsOutdatedFailOn([entries[0], entries[1]], "patch")).toBe(true);
+    expect(exceedsOutdatedFailOn([entries[1]], "patch")).toBe(false);
   });
 });

@@ -58,6 +58,13 @@ function printTable(results: UpdateInfo[]): void {
 }
 
 export type UpdateTypeFilter = "major" | "minor" | "patch";
+export type OutdatedSortField = "name" | "type";
+
+const UPDATE_TYPE_RANK: Record<string, number> = {
+  major: 0,
+  minor: 1,
+  patch: 2,
+};
 
 export function parseUpdateTypeFilter(raw: string | undefined): UpdateTypeFilter | undefined {
   if (raw === undefined || raw.trim() === "") return undefined;
@@ -66,6 +73,57 @@ export function parseUpdateTypeFilter(raw: string | undefined): UpdateTypeFilter
     return normalized;
   }
   throw new Error(`Invalid --type value: ${raw}. Expected major, minor, or patch.`);
+}
+
+export function parseFailOnUpdateType(raw: string | undefined): UpdateTypeFilter | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "major" || normalized === "minor" || normalized === "patch") {
+    return normalized;
+  }
+  throw new Error(`Invalid --fail-on value: ${raw}. Expected major, minor, or patch.`);
+}
+
+export function parseOutdatedSort(raw: string | undefined): OutdatedSortField | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "name" || normalized === "type") {
+    return normalized;
+  }
+  throw new Error(`Invalid --sort value: ${raw}. Expected name or type.`);
+}
+
+export function exceedsOutdatedFailOn(
+  results: UpdateInfo[],
+  threshold: UpdateTypeFilter | undefined,
+): boolean {
+  if (!threshold) return false;
+  for (const r of results) {
+    if (!r.hasUpdate) continue;
+    if (threshold === "patch") return true;
+    if (threshold === "minor" && (r.updateType === "minor" || r.updateType === "major")) {
+      return true;
+    }
+    if (threshold === "major" && r.updateType === "major") {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function sortOutdatedResults(
+  results: UpdateInfo[],
+  sortBy: OutdatedSortField | undefined,
+): UpdateInfo[] {
+  if (!sortBy) return [...results];
+  return [...results].sort((a, b) => {
+    if (sortBy === "type") {
+      const rankA = a.hasUpdate ? (UPDATE_TYPE_RANK[a.updateType ?? ""] ?? 3) : 4;
+      const rankB = b.hasUpdate ? (UPDATE_TYPE_RANK[b.updateType ?? ""] ?? 3) : 4;
+      if (rankA !== rankB) return rankA - rankB;
+    }
+    return a.server.localeCompare(b.server);
+  });
 }
 
 export interface OutdatedFilterOptions {
@@ -111,6 +169,14 @@ export default defineCommand({
       type: "string",
       description: "Comma-separated server names to exclude from outdated checks",
     },
+    sort: {
+      type: "string",
+      description: "Sort results by server name or update type (name, type)",
+    },
+    "fail-on": {
+      type: "string",
+      description: "Exit with code 1 when an update meets severity threshold (major, minor, patch)",
+    },
     json: {
       type: "boolean",
       description: "Output results as JSON",
@@ -133,8 +199,14 @@ export default defineCommand({
     const serverFilter = (args.server as string | undefined) || undefined;
 
     let typeFilter: UpdateTypeFilter | undefined;
+    let sortField: OutdatedSortField | undefined;
+    let failOnThreshold: UpdateTypeFilter | undefined;
     try {
       typeFilter = parseUpdateTypeFilter(args.type as string | undefined);
+      sortField = parseOutdatedSort(args.sort as string | undefined);
+      failOnThreshold = parseFailOnUpdateType(
+        (args["fail-on"] ?? (args as Record<string, unknown>).failOn) as string | undefined,
+      );
     } catch (err) {
       const msg = (err as Error).message;
       if (asJson) {
@@ -186,19 +258,22 @@ export default defineCommand({
 
     spinner?.success({ text: `Checked ${results.length} server(s)` });
 
-    // Filter to requested server/type/exclude/outdated-only subset
+    // Filter and sort requested server/type/exclude/outdated-only subset
     const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
-    const display = filterOutdatedResults(results, Boolean(args.outdated), {
+    const filtered = filterOutdatedResults(results, Boolean(args.outdated), {
       server: serverFilter,
       type: typeFilter,
       exclude: excludeList,
     });
+    const display = sortOutdatedResults(filtered, sortField);
     const scoped = serverFilter || typeFilter || excludeList.length > 0 ? display : results;
     const outdatedCount = scoped.filter((r) => r.hasUpdate).length;
+    const failedGate =
+      (exitCodeFlag && outdatedCount > 0) || exceedsOutdatedFailOn(scoped, failOnThreshold);
 
     if (asJson) {
       console.log(JSON.stringify(display, null, 2));
-      if (exitCodeFlag && outdatedCount > 0) {
+      if (failedGate) {
         process.exit(1);
       }
       return;
@@ -215,7 +290,7 @@ export default defineCommand({
       );
     }
     console.log();
-    if (exitCodeFlag && outdatedCount > 0) {
+    if (failedGate) {
       process.exit(1);
     }
   },
