@@ -11,6 +11,33 @@ import {
 } from "../core/lockfile.js";
 import { computeIntegrity } from "../core/registry.js";
 
+export interface InitReportJson {
+  lockfilePath: string;
+  overwritten: boolean;
+  detectedClients: number;
+  importedClients: string[];
+  importedServers: string[];
+  importedCount: number;
+}
+
+export function buildInitReportJson(opts: {
+  lockfilePath: string;
+  overwritten: boolean;
+  detectedClients: number;
+  importedClients: string[];
+  importedServers: string[];
+  importedCount: number;
+}): InitReportJson {
+  return {
+    lockfilePath: opts.lockfilePath,
+    overwritten: opts.overwritten,
+    detectedClients: opts.detectedClients,
+    importedClients: [...opts.importedClients],
+    importedServers: [...opts.importedServers],
+    importedCount: opts.importedCount,
+  };
+}
+
 export default defineCommand({
   meta: {
     name: "init",
@@ -23,19 +50,30 @@ export default defineCommand({
       description: "Auto-import all servers without prompting",
       default: false,
     },
+    json: {
+      type: "boolean",
+      description: "Output initialization summary as JSON",
+      default: false,
+    },
   },
   async run({ args }) {
-    const nonInteractive = args.yes || !process.stdout.isTTY;
+    const asJson = Boolean(args.json);
+    const nonInteractive = args.yes || asJson || !process.stdout.isTTY;
 
-    p.intro("mcpman init");
+    if (!asJson) {
+      p.intro("mcpman init");
+    }
 
     const targetPath = path.join(process.cwd(), LOCKFILE_NAME);
 
     // Check if lockfile already exists
     const existing = findLockfile();
+    const overwritten = Boolean(existing);
     if (existing) {
       if (nonInteractive) {
-        p.log.warn(`Lockfile already exists: ${existing} — overwriting (non-interactive).`);
+        if (!asJson) {
+          p.log.warn(`Lockfile already exists: ${existing} — overwriting (non-interactive).`);
+        }
       } else {
         p.log.warn(`Lockfile already exists: ${existing}`);
         const overwrite = await p.confirm({ message: "Overwrite?" });
@@ -52,7 +90,9 @@ export default defineCommand({
       const mod = await import("../clients/client-detector.js");
       clients = await mod.getInstalledClients();
     } catch {
-      p.log.warn("Could not detect AI clients — creating empty lockfile.");
+      if (!asJson) {
+        p.log.warn("Could not detect AI clients — creating empty lockfile.");
+      }
     }
 
     // Collect servers per client
@@ -76,8 +116,25 @@ export default defineCommand({
     createEmptyLockfile(targetPath);
 
     if (clientServers.length === 0) {
-      p.log.info("No existing servers found in any client config.");
-      p.outro(`Created ${LOCKFILE_NAME} — add it to version control!`);
+      if (asJson) {
+        console.log(
+          JSON.stringify(
+            buildInitReportJson({
+              lockfilePath: targetPath,
+              overwritten,
+              detectedClients: clients.length,
+              importedClients: [],
+              importedServers: [],
+              importedCount: 0,
+            }),
+            null,
+            2,
+          ),
+        );
+      } else {
+        p.log.info("No existing servers found in any client config.");
+        p.outro(`Created ${LOCKFILE_NAME} — add it to version control!`);
+      }
       return;
     }
 
@@ -86,7 +143,9 @@ export default defineCommand({
     if (nonInteractive) {
       // Auto-select all clients in non-interactive mode
       selected = clientServers.map((cs) => cs.client.type);
-      p.log.info(`Non-interactive mode: importing all ${clientServers.length} client(s).`);
+      if (!asJson) {
+        p.log.info(`Non-interactive mode: importing all ${clientServers.length} client(s).`);
+      }
     } else {
       // Prompt which clients to import from
       const options = clientServers.map((cs) => ({
@@ -109,9 +168,12 @@ export default defineCommand({
     }
 
     let importCount = 0;
+    const importedClients: string[] = [];
+    const importedServers: string[] = [];
 
     for (const cs of clientServers) {
       if (!selected.includes(cs.client.type)) continue;
+      importedClients.push(cs.client.type);
       for (const [name, entry] of Object.entries(cs.servers)) {
         const resolved = `npm:${name}`;
         const lockEntry: LockEntry = {
@@ -127,8 +189,27 @@ export default defineCommand({
           clients: [cs.client.type as ClientType],
         };
         addEntry(name, lockEntry, targetPath);
+        importedServers.push(name);
         importCount++;
       }
+    }
+
+    if (asJson) {
+      console.log(
+        JSON.stringify(
+          buildInitReportJson({
+            lockfilePath: targetPath,
+            overwritten,
+            detectedClients: clients.length,
+            importedClients,
+            importedServers,
+            importedCount: importCount,
+          }),
+          null,
+          2,
+        ),
+      );
+      return;
     }
 
     p.outro(`Created ${LOCKFILE_NAME} with ${importCount} server(s) — commit to version control!`);
