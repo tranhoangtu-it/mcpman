@@ -40,6 +40,14 @@ function printTable(updates: UpdateInfo[]): void {
   console.log();
 }
 
+export function filterUpdateEntries(updates: UpdateInfo[], onlyOutdated: boolean): UpdateInfo[] {
+  return onlyOutdated ? updates.filter((u) => u.hasUpdate) : updates;
+}
+
+export function shouldFailUpdateCheck(updates: UpdateInfo[], exitCode: boolean): boolean {
+  return exitCode && updates.some((u) => u.hasUpdate);
+}
+
 export default defineCommand({
   meta: {
     name: "update",
@@ -56,6 +64,16 @@ export default defineCommand({
       description: "Check only — do not apply updates",
       default: false,
     },
+    "only-outdated": {
+      type: "boolean",
+      description: "Show only servers with available updates",
+      default: false,
+    },
+    "exit-code": {
+      type: "boolean",
+      description: "Exit 1 in --check/--json mode when updates are available",
+      default: false,
+    },
     yes: {
       type: "boolean",
       description: "Skip confirmation prompt",
@@ -68,6 +86,11 @@ export default defineCommand({
     },
   },
   async run({ args }) {
+    const asJson = Boolean(args.json);
+    const onlyOutdated = Boolean(
+      args["only-outdated"] ?? (args as Record<string, unknown>).onlyOutdated,
+    );
+    const exitCode = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const lockfile = readLockfile();
     const servers = lockfile.servers;
 
@@ -77,17 +100,22 @@ export default defineCommand({
       : Object.entries(servers);
 
     if (targetEntries.length === 0) {
-      if (args.server) {
-        console.error(`Server '${args.server}' not found in lockfile.`);
+      const msg = args.server
+        ? `Server '${args.server}' not found in lockfile.`
+        : "No servers installed. Run mcpman install <server> first.";
+      if (asJson) {
+        console.log(JSON.stringify({ error: msg }, null, 2));
+      } else if (args.server) {
+        console.error(msg);
       } else {
-        console.log("No servers installed. Run mcpman install <server> first.");
+        console.log(msg);
       }
       process.exit(1);
     }
 
-    // Check versions with spinner
-    const spinner = p.spinner();
-    spinner.start("Checking versions...");
+    // Check versions with spinner in interactive mode; keep JSON stdout clean.
+    const spinner = asJson ? null : p.spinner();
+    spinner?.start("Checking versions...");
 
     let updates: UpdateInfo[];
     try {
@@ -97,19 +125,29 @@ export default defineCommand({
       };
       updates = await checkAllVersions(partialLock);
     } catch (err) {
-      spinner.stop("Version check failed");
-      console.error(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      spinner?.stop("Version check failed");
+      if (asJson) {
+        console.log(JSON.stringify({ error: message }, null, 2));
+      } else {
+        console.error(message);
+      }
       process.exit(1);
     }
-    spinner.stop(`Checked ${updates.length} server(s)`);
+    spinner?.stop(`Checked ${updates.length} server(s)`);
+
+    const visibleUpdates = filterUpdateEntries(updates, onlyOutdated);
 
     // JSON output mode
-    if (args.json) {
-      console.log(JSON.stringify(updates, null, 2));
+    if (asJson) {
+      console.log(JSON.stringify(visibleUpdates, null, 2));
+      if (shouldFailUpdateCheck(updates, exitCode)) {
+        process.exit(1);
+      }
       return;
     }
 
-    printTable(updates);
+    printTable(visibleUpdates);
 
     const outdated = updates.filter((u) => u.hasUpdate);
 
@@ -122,6 +160,9 @@ export default defineCommand({
       console.log(
         pc.yellow(`  ${outdated.length} update(s) available. Run mcpman update to apply.`),
       );
+      if (shouldFailUpdateCheck(updates, exitCode)) {
+        process.exit(1);
+      }
       return;
     }
 

@@ -10,7 +10,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("template & notify JSON list builders (v2.21.0)", () => {
   it("builds structured JSON report for templates", () => {
-    expect(APP_VERSION).toBe("2.29.0");
+    expect(APP_VERSION).toBe("2.30.0");
     expect(buildTemplateListJson([])).toEqual({ count: 0, templates: [] });
     expect(
       buildTemplateListJson([
