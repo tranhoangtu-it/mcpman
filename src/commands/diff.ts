@@ -10,6 +10,7 @@ import pc from "picocolors";
 import type { ClientType } from "../clients/types.js";
 import { diffClientConfigs, loadClientConfig } from "../core/config-differ.js";
 import type { ConfigDiff } from "../core/config-differ.js";
+import { parseDoctorExcludeList } from "./doctor.js";
 import { CLIENT_DISPLAY } from "./shared-helpers.js";
 
 export interface DiffSummaryReport {
@@ -40,6 +41,13 @@ export function summarizeConfigDiff(
     summary: { added, removed, changed, total: diffs.length },
     diffs,
   };
+}
+
+export function filterConfigDiffs(diffs: ConfigDiff[], exclude: string[] = []): ConfigDiff[] {
+  if (exclude.length === 0) return diffs;
+  const excludeSet = new Set(exclude.map((name) => name.trim()).filter(Boolean));
+  if (excludeSet.size === 0) return diffs;
+  return diffs.filter((d) => !excludeSet.has(d.server));
 }
 
 export function shouldFailDiff(diffs: ConfigDiff[], exitCodeFlag: boolean): boolean {
@@ -95,12 +103,17 @@ export default defineCommand({
       description: "Exit with code 1 when config drift is detected",
       default: false,
     },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names to exclude from diff output",
+    },
   },
   async run({ args }) {
     const clientA = args.clientA as ClientType;
     const clientB = args.clientB as ClientType;
     const isJson = Boolean(args.json);
     const exitCodeFlag = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
+    const excludeServers = parseDoctorExcludeList(args.exclude as string | undefined);
 
     if (!VALID_CLIENTS.includes(clientA)) {
       return failDiff(`Unknown client "${clientA}". Valid: ${VALID_CLIENTS.join(", ")}`, isJson);
@@ -124,7 +137,8 @@ export default defineCommand({
       return failDiff(`Could not read config for ${CLIENT_DISPLAY[clientB]}.`, isJson);
     }
 
-    const diffs = diffClientConfigs(configA, configB);
+    const rawDiffs = diffClientConfigs(configA, configB);
+    const diffs = filterConfigDiffs(rawDiffs, excludeServers);
     const report = summarizeConfigDiff(clientA, clientB, diffs);
 
     if (args.json) {

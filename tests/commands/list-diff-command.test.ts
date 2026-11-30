@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { shouldFailDiff, summarizeConfigDiff } from "../../src/commands/diff.js";
+import diffCommand, {
+  filterConfigDiffs,
+  shouldFailDiff,
+  summarizeConfigDiff,
+} from "../../src/commands/diff.js";
 import { filterInstalledServerList } from "../../src/commands/list.js";
 
 describe("filterInstalledServerList", () => {
@@ -36,5 +40,14 @@ describe("summarizeConfigDiff and shouldFailDiff", () => {
     expect(drifted.summary).toEqual({ added: 1, removed: 1, changed: 1, total: 3 });
     expect(shouldFailDiff(drifted.diffs, false)).toBe(false);
     expect(shouldFailDiff(drifted.diffs, true)).toBe(true);
+
+    const filtered = filterConfigDiffs(drifted.diffs, ["fetch", "github"]);
+    expect(filtered).toEqual([{ server: "legacy", change: "removed" }]);
+    const filteredReport = summarizeConfigDiff("cursor", "vscode", filtered);
+    expect(filteredReport.summary).toEqual({ added: 0, removed: 1, changed: 0, total: 1 });
+    expect(filterConfigDiffs(drifted.diffs, [])).toEqual(drifted.diffs);
+    expect(filterConfigDiffs(drifted.diffs, ["fetch", "legacy", "github"])).toEqual([]);
+    expect(shouldFailDiff([], true)).toBe(false);
+    expect(diffCommand.args?.exclude).toBeDefined();
   });
 });
