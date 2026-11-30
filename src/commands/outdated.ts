@@ -11,6 +11,7 @@ import { createSpinner } from "nanospinner";
 import pc from "picocolors";
 import { readLockfile } from "../core/lockfile.js";
 import { type UpdateInfo, checkAllVersions } from "../core/version-checker.js";
+import { parseDoctorExcludeList } from "./doctor.js";
 import { pad } from "./shared-helpers.js";
 
 // ── Table rendering ───────────────────────────────────────────────────────────
@@ -70,6 +71,7 @@ export function parseUpdateTypeFilter(raw: string | undefined): UpdateTypeFilter
 export interface OutdatedFilterOptions {
   server?: string;
   type?: UpdateTypeFilter;
+  exclude?: string[];
 }
 
 export function filterOutdatedResults(
@@ -77,7 +79,11 @@ export function filterOutdatedResults(
   onlyOutdated: boolean,
   opts: OutdatedFilterOptions = {},
 ): UpdateInfo[] {
+  const excludedSet = new Set(
+    (opts.exclude ?? []).map((name) => name.trim().toLowerCase()).filter(Boolean),
+  );
   return results.filter((r) => {
+    if (excludedSet.has(r.server.toLowerCase())) return false;
     if (opts.server && r.server !== opts.server) return false;
     if (opts.type && (!r.hasUpdate || r.updateType !== opts.type)) return false;
     if (onlyOutdated && !r.hasUpdate) return false;
@@ -100,6 +106,10 @@ export default defineCommand({
     type: {
       type: "string",
       description: "Filter updates by semver bump level (major, minor, patch)",
+    },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names to exclude from outdated checks",
     },
     json: {
       type: "boolean",
@@ -176,12 +186,14 @@ export default defineCommand({
 
     spinner?.success({ text: `Checked ${results.length} server(s)` });
 
-    // Filter to requested server/type/outdated-only subset
+    // Filter to requested server/type/exclude/outdated-only subset
+    const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
     const display = filterOutdatedResults(results, Boolean(args.outdated), {
       server: serverFilter,
       type: typeFilter,
+      exclude: excludeList,
     });
-    const scoped = serverFilter || typeFilter ? display : results;
+    const scoped = serverFilter || typeFilter || excludeList.length > 0 ? display : results;
     const outdatedCount = scoped.filter((r) => r.hasUpdate).length;
 
     if (asJson) {

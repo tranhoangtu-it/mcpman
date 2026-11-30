@@ -171,4 +171,45 @@ describe("filterOutdatedResults helper", () => {
     expect(filterOutdatedResults(sample, false)).toHaveLength(2);
     expect(filterOutdatedResults(sample, true).map((r) => r.server)).toEqual(["a"]);
   });
+
+  it("excludes servers case-insensitively and combines with type and onlyOutdated", () => {
+    const sample = [
+      {
+        server: "legacy-srv",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: true,
+        updateType: "major" as const,
+      },
+      {
+        server: "api-srv",
+        source: "npm" as const,
+        currentVersion: "1.0.0",
+        latestVersion: "1.2.0",
+        hasUpdate: true,
+        updateType: "minor" as const,
+      },
+      {
+        server: "clean-srv",
+        source: "npm" as const,
+        currentVersion: "3.0.0",
+        latestVersion: "3.0.0",
+        hasUpdate: false,
+        updateType: "none" as const,
+      },
+    ];
+
+    expect(
+      filterOutdatedResults(sample, false, { exclude: [" LEGACY-SRV ", ""] }).map(
+        (r) => r.server,
+      ),
+    ).toEqual(["api-srv", "clean-srv"]);
+    expect(
+      filterOutdatedResults(sample, true, {
+        exclude: ["legacy-srv"],
+        type: "minor",
+      }).map((r) => r.server),
+    ).toEqual(["api-srv"]);
+  });
 });
