@@ -121,7 +121,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `run` | Run an installed MCP server with vault secrets injected |
 | `logs` | Stream stdout/stderr from an MCP server |
 | `watch` | Watch a local MCP server for file changes and auto-restart |
-| `link` | Register a local MCP server directory with AI clients |
+| `link` | Register a local MCP server directory with AI clients (`--client`, `--name`, `--json`) |
 | `create` | Scaffold a new MCP server project |
 | `publish` | Publish current package to the mcpman registry |
 | `secrets` | Manage encrypted secrets for MCP servers (`set`, `list [--json]`, `remove`) |
@@ -139,7 +139,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `notify` | Manage event webhooks and shell hooks (`add`, `remove`, `list`, `test`, `--json`) |
 | `export` | Export mcpman config, lockfile, vault, and plugins to a portable JSON file (`--stdout`, `--json`) |
 | `import` | Import mcpman config, lockfile, vault, and plugins from an export file (`--dry-run`, `--yes`, `--json`) |
-| `replay` | Replay a previous mcpman command from history |
+| `replay` | Replay a previous mcpman command from history (`--list`, `--limit`, `--json`) |
 | `serve` | Start mcpman as an MCP server (stdio transport) for AI agent use |
 | `dashboard` | Start the mcpman embedded web dashboard |
 | `completions` | Generate and install shell completion scripts (bash, zsh, fish, powershell) |

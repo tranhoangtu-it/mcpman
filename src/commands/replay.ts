@@ -8,6 +8,42 @@
 import { defineCommand } from "citty";
 import pc from "picocolors";
 import { getHistory, replayCommand } from "../core/history-service.js";
+import type { HistoryEntry } from "../core/history-service.js";
+
+export interface ReplayHistoryJsonEntry {
+  index: number;
+  command: string;
+  args: string[];
+  fullCommand: string;
+  timestamp: string;
+}
+
+export interface ReplayHistoryJson {
+  count: number;
+  limit: number;
+  entries: ReplayHistoryJsonEntry[];
+}
+
+export function buildReplayListJson(
+  history: HistoryEntry[],
+  limit: string | number = 20,
+): ReplayHistoryJson {
+  const n = Math.max(
+    1,
+    (typeof limit === "number" ? Math.trunc(limit) : Number.parseInt(limit, 10)) || 20,
+  );
+  const entries = [...history]
+    .reverse()
+    .slice(0, n)
+    .map((entry, index) => ({
+      index,
+      command: entry.command,
+      args: [...entry.args],
+      fullCommand: [entry.command, ...entry.args].filter(Boolean).join(" "),
+      timestamp: entry.timestamp,
+    }));
+  return { count: entries.length, limit: n, entries };
+}
 
 export default defineCommand({
   meta: {
@@ -25,24 +61,40 @@ export default defineCommand({
       description: "Show last 20 history entries",
       default: false,
     },
+    limit: {
+      type: "string",
+      description: "Number of history entries to show (default: 20)",
+      default: "20",
+    },
+    json: {
+      type: "boolean",
+      description: "Output as JSON",
+      default: false,
+    },
   },
   run({ args }) {
     const history = getHistory();
 
     if (args.list || args.index === undefined) {
+      const report = buildReplayListJson(history, args.limit);
+      if (args.json) {
+        console.log(JSON.stringify(report, null, 2));
+        return;
+      }
+
       if (history.length === 0) {
         console.log(pc.dim("\n  No command history found.\n"));
         return;
       }
 
-      const reversed = [...history].reverse().slice(0, 20);
       console.log(pc.bold("\n  mcpman history\n"));
       console.log(pc.dim(`  ${"─".repeat(50)}`));
-      reversed.forEach((entry, i) => {
-        const cmdParts = [entry.command, ...entry.args].filter(Boolean).join(" ");
+      for (const entry of report.entries) {
         const ts = new Date(entry.timestamp).toLocaleString();
-        console.log(`  ${pc.cyan(String(i).padStart(2))}  ${pc.bold(cmdParts)}  ${pc.dim(ts)}`);
-      });
+        console.log(
+          `  ${pc.cyan(String(entry.index).padStart(2))}  ${pc.bold(entry.fullCommand)}  ${pc.dim(ts)}`,
+        );
+      }
       console.log(pc.dim(`  ${"─".repeat(50)}\n`));
       if (!args.list) {
         console.log(pc.dim("  Usage: mcpman replay <index> | mcpman replay --list\n"));

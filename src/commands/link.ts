@@ -11,6 +11,35 @@ import pc from "picocolors";
 import { getInstalledClients } from "../clients/client-detector.js";
 import type { ClientType } from "../clients/types.js";
 import { detectLocalServer, registerLinkedServer } from "../core/link-service.js";
+import type { LinkResult } from "../core/link-service.js";
+
+export interface LinkResultJson {
+  name: string;
+  version: string;
+  runtime: LinkResult["runtime"];
+  command: string;
+  args: string[];
+  envVars: string[];
+  absolutePath: string;
+  registeredClients: string[];
+}
+
+export function buildLinkResultJson(
+  serverName: string,
+  linkResult: LinkResult,
+  registeredClients: string[],
+): LinkResultJson {
+  return {
+    name: serverName,
+    version: linkResult.version,
+    runtime: linkResult.runtime,
+    command: linkResult.command,
+    args: [...linkResult.args],
+    envVars: [...linkResult.envVars],
+    absolutePath: linkResult.absolutePath,
+    registeredClients: [...registeredClients],
+  };
+}
 
 export default defineCommand({
   meta: {
@@ -34,11 +63,17 @@ export default defineCommand({
       description: "Override the detected server name",
       alias: "n",
     },
+    json: {
+      type: "boolean",
+      description: "Output as JSON",
+      default: false,
+    },
   },
   async run({ args }) {
     const dirArg = (args.dir as string | undefined) ?? ".";
     const clientFilter = args.client as string | undefined;
     const nameOverride = args.name as string | undefined;
+    const asJson = Boolean(args.json);
 
     // Resolve to absolute path
     const absoluteDir = path.resolve(dirArg);
@@ -54,9 +89,11 @@ export default defineCommand({
 
     const serverName = nameOverride ?? linkResult.name;
 
-    console.log(pc.dim(`\n  Detected: ${pc.cyan(serverName)} (${linkResult.runtime})`));
-    console.log(pc.dim(`  Path: ${absoluteDir}`));
-    console.log(pc.dim(`  Command: ${linkResult.command} ${linkResult.args.join(" ")}`));
+    if (!asJson) {
+      console.log(pc.dim(`\n  Detected: ${pc.cyan(serverName)} (${linkResult.runtime})`));
+      console.log(pc.dim(`  Path: ${absoluteDir}`));
+      console.log(pc.dim(`  Command: ${linkResult.command} ${linkResult.args.join(" ")}`));
+    }
 
     // Load clients, optionally filtered
     const allClients = await getInstalledClients();
@@ -76,6 +113,11 @@ export default defineCommand({
     } catch (err) {
       console.error(pc.red(`  Error: ${err instanceof Error ? err.message : String(err)}`));
       process.exit(1);
+    }
+
+    if (asJson) {
+      console.log(JSON.stringify(buildLinkResultJson(serverName, linkResult, registered), null, 2));
+      return;
     }
 
     if (registered.length === 0) {
