@@ -1,11 +1,18 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
+import doctorCommand, {
   buildDoctorJsonReport,
+  buildDoctorSummaryOnlyPayload,
   filterDoctorHealthResults,
   filterDoctorServers,
+  formatDoctorMarkdown,
   parseDoctorExcludeList,
   resolveDoctorPluginSummary,
+  writeDoctorOutputFile,
 } from "../../src/commands/doctor.js";
+import { APP_VERSION } from "../../src/utils/constants.js";
 import { filterServerStatuses, hasDeadServers } from "../../src/commands/status.js";
 import healthCommand, { summarizeHealth } from "../../src/commands/health.js";
 import { filterWhyResultsByClient, hasOrphanedServers } from "../../src/commands/why.js";
@@ -182,5 +189,107 @@ describe("why and doctor command helpers", () => {
       { serverName: "fetch", status: "unknown", checks: [] },
     ]);
     expect(summary).toEqual({ total: 2, healthy: 1, unhealthy: 0, unknown: 1 });
+  });
+
+  it("formatDoctorMarkdown, buildDoctorSummaryOnlyPayload, writeDoctorOutputFile, and doctorCommand support --markdown, -o/--output, and --summary-only", () => {
+    expect(APP_VERSION).toBe("2.52.0");
+    expect(doctorCommand.args?.markdown?.type).toBe("boolean");
+    expect(doctorCommand.args?.output?.alias).toBe("o");
+    expect(doctorCommand.args?.["summary-only"]?.type).toBe("boolean");
+
+    const sampleReport = {
+      summary: {
+        total: 2,
+        healthy: 1,
+        unhealthy: 1,
+        pluginsTotal: 2,
+        pluginsHealthy: 1,
+        pluginsUnhealthy: 1,
+      },
+      servers: [
+        {
+          serverName: "github|enterprise",
+          status: "healthy" as const,
+          checks: [
+            { name: "binary", passed: true, message: "npx found" },
+            { name: "env", passed: true, skipped: true, message: "optional" },
+          ],
+          checkedAt: "2026-12-01T00:00:00Z",
+        },
+        {
+          serverName: "broken-srv",
+          status: "unhealthy" as const,
+          checks: [
+            {
+              name: "connect|stdio",
+              passed: false,
+              message: "spawn ENOENT\nmissing",
+              fix: "npm i -g broken-srv",
+            },
+          ],
+          checkedAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      plugins: [
+        {
+          packageName: "mcpman-plugin-ok",
+          pluginName: "OkPlugin",
+          prefix: "ok",
+          loadable: true,
+          prefixUnique: true,
+          resolvable: true,
+        },
+        {
+          packageName: "mcpman-plugin-bad",
+          loadable: false,
+          prefixUnique: true,
+          resolvable: false,
+          error: "missing entry | failed",
+        },
+      ],
+    };
+
+    expect(buildDoctorSummaryOnlyPayload(sampleReport)).toEqual({
+      summary: sampleReport.summary,
+    });
+
+    const mdFull = formatDoctorMarkdown(sampleReport, { showFix: true });
+    expect(mdFull).toContain("## mcpman Doctor Report");
+    expect(mdFull).toContain("- **Servers Checked:** `2` (`1` healthy, `1` unhealthy)");
+    expect(mdFull).toContain("- **Plugins Checked:** `2` (`1` ok, `1` broken)");
+    expect(mdFull).toContain("`github\\|enterprise`");
+    expect(mdFull).toContain(
+      "connect\\|stdio: spawn ENOENT missing (fix: npm i -g broken-srv)",
+    );
+    expect(mdFull).toContain("### Plugin Health");
+    expect(mdFull).toContain("missing entry \\| failed");
+
+    const mdSummaryOnly = formatDoctorMarkdown(sampleReport, { summaryOnly: true });
+    expect(mdSummaryOnly).toContain("- **Servers Checked:** `2`");
+    expect(mdSummaryOnly).not.toContain("| Server | Status |");
+
+    const emptyMd = formatDoctorMarkdown({
+      summary: {
+        total: 0,
+        healthy: 0,
+        unhealthy: 0,
+        pluginsTotal: 0,
+        pluginsHealthy: 0,
+        pluginsUnhealthy: 0,
+      },
+      servers: [],
+      plugins: [],
+    });
+    expect(emptyMd).toContain("No MCP servers installed or matching the current filter.");
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "mcpman-doctor-md-"));
+    try {
+      const writtenPath = writeDoctorOutputFile(join(tmpDir, "reports", "doctor.md"), mdFull);
+      const readBack = readFileSync(writtenPath, "utf-8");
+      expect(readBack).toContain("## mcpman Doctor Report");
+      expect(readBack.endsWith("\n")).toBe(true);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

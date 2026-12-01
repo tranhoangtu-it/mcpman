@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { defineCommand } from "citty";
 import pc from "picocolors";
 import type { CheckResult } from "../core/diagnostics.js";
@@ -92,6 +94,136 @@ export function buildDoctorJsonReport(
   };
 }
 
+function escapeDoctorMdCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\r", "").replaceAll("\n", " ");
+}
+
+/**
+ * Extracts only the summary counters from a doctor diagnostics report.
+ */
+export function buildDoctorSummaryOnlyPayload(
+  report: DoctorJsonReport,
+): Pick<DoctorJsonReport, "summary"> {
+  return { summary: { ...report.summary } };
+}
+
+/**
+ * Formats mcpman doctor server and plugin diagnostics as GitHub-Flavored Markdown.
+ */
+export function formatDoctorMarkdown(
+  report: DoctorJsonReport,
+  options: { summaryOnly?: boolean; showFix?: boolean } = {},
+): string {
+  const { summary, servers, plugins } = report;
+  const lines: string[] = [
+    "## mcpman Doctor Report",
+    "",
+    `- **Servers Checked:** \`${summary.total}\` (\`${summary.healthy}\` healthy, \`${summary.unhealthy}\` unhealthy)`,
+    `- **Plugins Checked:** \`${summary.pluginsTotal}\` (\`${summary.pluginsHealthy}\` ok, \`${summary.pluginsUnhealthy}\` broken)`,
+    "",
+  ];
+
+  if (options.summaryOnly) {
+    return `${lines.join("\n")}\n`;
+  }
+
+  if (servers.length === 0) {
+    lines.push("No MCP servers installed or matching the current filter.", "");
+  } else {
+    lines.push("| Server | Status | Checks | Details |");
+    lines.push("|---|---|---|---|");
+    for (const r of servers) {
+      const passedCount = r.checks.filter((c) => !c.skipped && c.passed).length;
+      const activeCount = r.checks.filter((c) => !c.skipped).length;
+      const details =
+        r.checks.length > 0
+          ? r.checks
+              .map((c) => {
+                const base = `${escapeDoctorMdCell(c.name)}: ${escapeDoctorMdCell(c.message)}`;
+                if (options.showFix && !c.passed && !c.skipped && c.fix) {
+                  return `${base} (fix: ${escapeDoctorMdCell(c.fix)})`;
+                }
+                return base;
+              })
+              .join("; ")
+          : "—";
+      lines.push(
+        `| \`${escapeDoctorMdCell(r.serverName)}\` | \`${r.status}\` | \`${passedCount}/${activeCount}\` | ${details} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  if (plugins.length > 0) {
+    lines.push("### Plugin Health", "");
+    lines.push("| Plugin | Package | Prefix | Status | Notes |");
+    lines.push("|---|---|---|---|---|");
+    for (const p of plugins) {
+      const ok = p.loadable && p.prefixUnique && p.resolvable;
+      const notes = p.error ? escapeDoctorMdCell(p.error) : "ok";
+      lines.push(
+        `| ${escapeDoctorMdCell(p.pluginName ?? "—")} | \`${escapeDoctorMdCell(p.packageName)}\` | \`${escapeDoctorMdCell(p.prefix ?? "—")}\` | \`${ok ? "ok" : "broken"}\` | ${notes} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Writes formatted doctor report output to disk, creating missing parent directories if needed.
+ */
+export function writeDoctorOutputFile(filePath: string, content: string): string {
+  const resolved = resolve(filePath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const normalized = content.endsWith("\n") ? content : `${content}\n`;
+  writeFileSync(resolved, normalized, "utf-8");
+  return resolved;
+}
+
+function emitStructuredDoctorOutput(opts: {
+  asJson: boolean;
+  asMarkdown: boolean;
+  summaryOnly: boolean;
+  showFix: boolean;
+  outputPath?: string;
+  fullReport: DoctorJsonReport;
+  outReport: DoctorJsonReport;
+}): boolean {
+  const { asJson, asMarkdown, summaryOnly, showFix, outputPath, fullReport, outReport } = opts;
+  if (asMarkdown) {
+    const md = formatDoctorMarkdown(outReport, { summaryOnly, showFix });
+    if (outputPath) {
+      const written = writeDoctorOutputFile(outputPath, md);
+      console.log(pc.dim(`  Doctor report written to ${written}`));
+    } else {
+      console.log(md);
+    }
+    return true;
+  }
+  if (asJson) {
+    const payload = summaryOnly ? buildDoctorSummaryOnlyPayload(fullReport) : outReport;
+    const jsonText = JSON.stringify(payload, null, 2);
+    if (outputPath) {
+      writeDoctorOutputFile(outputPath, jsonText);
+    }
+    console.log(jsonText);
+    return true;
+  }
+  if (summaryOnly) {
+    const summaryText = `Doctor summary: ${fullReport.summary.healthy}/${fullReport.summary.total} server(s) healthy (${fullReport.summary.unhealthy} unhealthy), ${fullReport.summary.pluginsHealthy}/${fullReport.summary.pluginsTotal} plugin(s) ok`;
+    if (outputPath) {
+      const written = writeDoctorOutputFile(outputPath, summaryText);
+      console.log(pc.dim(`  Doctor summary written to ${written}`));
+    } else {
+      console.log(summaryText);
+    }
+    return true;
+  }
+  return false;
+}
+
 export default defineCommand({
   meta: {
     name: "doctor",
@@ -126,8 +258,36 @@ export default defineCommand({
       description: "Output health check results as JSON",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output health check results as GitHub-Flavored Markdown",
+      default: false,
+    },
+    output: {
+      type: "string",
+      alias: "o",
+      description: "Write --json, --markdown, or summary report payload to a file",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only aggregate server and plugin health counts",
+      default: false,
+    },
   },
   async run({ args }) {
+    const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath =
+      typeof args.output === "string" ? args.output.trim() || undefined : undefined;
+
+    if (asJson && asMarkdown) {
+      console.error(pc.red("\n  Cannot combine --json and --markdown.\n"));
+      process.exit(1);
+    }
+
     const allServers = await getInstalledServers();
     const targetServer = args.server?.trim() || undefined;
     const excludeServers = parseDoctorExcludeList(args.exclude as string | undefined);
@@ -138,18 +298,31 @@ export default defineCommand({
     if (servers.length === 0) {
       if (targetServer) {
         const message = `Server "${targetServer}" not found across installed clients.`;
-        if (args.json) {
+        if (asJson) {
           console.log(JSON.stringify({ error: message }, null, 2));
         } else {
           console.error(pc.red(`\n  ${message}\n`));
         }
         process.exit(1);
       }
-      if (args.json) {
-        const { full, visibleResults } = resolveDoctorPluginSummary(skipPlugins, unhealthyOnly);
-        const report = buildDoctorJsonReport([], full);
-        report.plugins = visibleResults;
-        console.log(JSON.stringify(report, null, 2));
+      const { full, visibleResults } = resolveDoctorPluginSummary(skipPlugins, unhealthyOnly);
+      const emptyFullReport = buildDoctorJsonReport([], full);
+      const emptyOutReport: DoctorJsonReport = {
+        summary: emptyFullReport.summary,
+        servers: [],
+        plugins: visibleResults,
+      };
+      if (
+        emitStructuredDoctorOutput({
+          asJson,
+          asMarkdown,
+          summaryOnly,
+          showFix: Boolean(args.fix),
+          outputPath,
+          fullReport: emptyFullReport,
+          outReport: emptyOutReport,
+        })
+      ) {
         if (full.unhealthy > 0) process.exit(1);
         return;
       }
@@ -169,18 +342,33 @@ export default defineCommand({
     );
     const fullReport = buildDoctorJsonReport(results, pluginSummary);
     const visibleServers = filterDoctorHealthResults(results, unhealthyOnly);
+    const outReport: DoctorJsonReport = {
+      summary: fullReport.summary,
+      servers: visibleServers,
+      plugins: visiblePlugins,
+    };
 
-    if (args.json) {
-      const outReport: DoctorJsonReport = {
-        summary: fullReport.summary,
-        servers: visibleServers,
-        plugins: visiblePlugins,
-      };
-      console.log(JSON.stringify(outReport, null, 2));
+    if (
+      emitStructuredDoctorOutput({
+        asJson,
+        asMarkdown,
+        summaryOnly,
+        showFix: Boolean(args.fix),
+        outputPath,
+        fullReport,
+        outReport,
+      })
+    ) {
       if (fullReport.summary.unhealthy > 0 || pluginSummary.unhealthy > 0) {
         process.exit(1);
       }
       return;
+    }
+
+    if (outputPath) {
+      const md = formatDoctorMarkdown(outReport, { showFix: Boolean(args.fix) });
+      const written = writeDoctorOutputFile(outputPath, md);
+      console.log(pc.dim(`  Doctor report written to ${written}`));
     }
 
     console.log(pc.bold("\n  mcpman doctor\n"));
