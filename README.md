@@ -100,7 +100,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `remove` | Remove an MCP server from one or more AI clients (`--client`, `--all`, `--yes`, `--json`) |
 | `list` | List installed MCP servers (`--client`, `--server`, `--exclude`, `--offline`, `--markdown`, `-o/--output`, `--summary-only`, `--json`) |
 | `search` | Search for MCP servers on npm or Smithery registry (`--registry`, `--limit`, `--all`, `--markdown`, `-o/--output`, `--summary-only`, `--json`) |
-| `info` | Show detailed metadata for an MCP server (installed or from registry) |
+| `info` | Show detailed metadata for an MCP server (installed or from registry; `--markdown`, `-o/--output`, `--summary-only`, `--json`) |
 | `init` | Initialize mcpman.lock in the current project (`--yes`, `--json`) |
 | `sync` | Sync MCP server configs across all detected AI clients (`--exclude`, `--dry-run`, `--markdown`, `-o/--output`, `--summary-only`, `--json`, `--exit-code`) |
 | `diff` | Show config diff between two AI clients (`--exclude`, `--markdown`, `-o/--output`, `--summary-only`, `--json`, `--exit-code`) |
