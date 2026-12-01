@@ -113,7 +113,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `audit` | Scan installed MCP servers for security vulnerabilities and trust scores (`--exclude`, `--only-vulnerable`, `--fail-on`, `--sarif`, `--markdown`, `-o/--output`, `--summary-only`, `--json`) |
 | `validate` | Validate lockfile and client configs against expected schema (`--client`, `--lockfile-only`, `--only-failed`, `--markdown`, `-o/--output`, `--summary-only`, `--json`) |
 | `outdated` | Check installed MCP servers for newer versions available on the registry (`--server`, `--type`, `--exclude`, `--sort`, `--fail-on`, `--markdown`, `-o/--output`, `--summary-only`, `--outdated`, `--exit-code`, `--json`) |
-| `update` | Check for and apply updates to installed MCP servers (`--check`, `--only-outdated`, `--type`, `--sort`, `--fail-on`, `--exclude`, `--exit-code`, `--json`) |
+| `update` | Check for and apply updates to installed MCP servers (`--check`, `--only-outdated`, `--type`, `--sort`, `--fail-on`, `--exclude`, `--exit-code`, `--json`, `--markdown`, `-o/--output`, `--summary-only`) |
 | `upgrade` | Upgrade mcpman to the latest version (`--check`, `--json`) |
 | `pin` | Pin or unpin server versions individually or in batch (`--all`, `--list`, `--json`) |
 | `rollback` | Restore a previous lockfile snapshot (`--list`, `--to <n>`, `--json`) |

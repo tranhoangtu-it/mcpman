@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { defineCommand } from "citty";
 import pc from "picocolors";
@@ -9,12 +11,14 @@ import { type UpdateInfo, checkAllVersions } from "../core/version-checker.js";
 import { parseDoctorExcludeList } from "./doctor.js";
 import {
   type OutdatedSortField,
+  type OutdatedSummary,
   type UpdateTypeFilter,
   exceedsOutdatedFailOn,
   parseFailOnUpdateType,
   parseOutdatedSort,
   parseUpdateTypeFilter,
   sortOutdatedResults,
+  summarizeOutdatedResults,
 } from "./outdated.js";
 
 async function loadClients(): Promise<ClientHandler[]> {
@@ -73,6 +77,65 @@ export function shouldFailUpdateCheck(
   return (exitCode && updates.some((u) => u.hasUpdate)) || exceedsOutdatedFailOn(updates, failOn);
 }
 
+export type UpdateCheckSummary = OutdatedSummary;
+
+/**
+ * Computes aggregate update counts for filtered `mcpman update` entries.
+ */
+export function summarizeUpdateEntries(updates: UpdateInfo[]): UpdateCheckSummary {
+  return summarizeOutdatedResults(updates);
+}
+
+function escapeUpdateMdCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
+/**
+ * Formats filtered `mcpman update` entries as GitHub-Flavored Markdown.
+ */
+export function formatUpdateMarkdown(
+  updates: UpdateInfo[],
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const summary = summarizeUpdateEntries(updates);
+  const lines: string[] = [
+    "## mcpman Update Check Report",
+    "",
+    `- **Servers Checked:** \`${summary.totalChecked}\``,
+    `- **Up to Date:** \`${summary.upToDate}\``,
+    `- **Updates Available:** \`${summary.outdated}\` (\`${summary.major}\` major, \`${summary.minor}\` minor, \`${summary.patch}\` patch)`,
+    "",
+  ];
+  if (options.summaryOnly) {
+    return lines.join("\n");
+  }
+  if (updates.length === 0) {
+    lines.push("No servers matching the current filter.", "");
+    return lines.join("\n");
+  }
+  lines.push("| Server | Current | Latest | Update | Source |");
+  lines.push("|---|---|---|---|---|");
+  for (const u of updates) {
+    const updateCol = u.hasUpdate ? (u.updateType ?? "outdated") : "up-to-date";
+    lines.push(
+      `| \`${escapeUpdateMdCell(u.server)}\` | \`${escapeUpdateMdCell(u.currentVersion)}\` | \`${escapeUpdateMdCell(u.latestVersion)}\` | \`${escapeUpdateMdCell(updateCol)}\` | ${escapeUpdateMdCell(u.source)} |`,
+    );
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+/**
+ * Writes an update check report file, creating parent directories if needed.
+ */
+export function writeUpdateOutputFile(outputPath: string, content: string): string {
+  const resolved = resolve(outputPath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const normalized = content.endsWith("\n") ? content : `${content}\n`;
+  writeFileSync(resolved, normalized, "utf-8");
+  return resolved;
+}
+
 export default defineCommand({
   meta: {
     name: "update",
@@ -125,13 +188,40 @@ export default defineCommand({
       description: "Output results as JSON",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output update check report as Markdown",
+      default: false,
+    },
+    output: {
+      type: "string",
+      description: "Write --json, --markdown, or check report to file",
+      alias: "o",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only summary update check counts",
+      default: false,
+    },
   },
   async run({ args }) {
     const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath =
+      typeof args.output === "string" ? args.output.trim() || undefined : undefined;
     const onlyOutdated = Boolean(
       args["only-outdated"] ?? (args as Record<string, unknown>).onlyOutdated,
     );
     const exitCode = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
+
+    if (asJson && asMarkdown) {
+      console.error(pc.red("Options --json and --markdown cannot be used together."));
+      process.exit(1);
+      return;
+    }
 
     let typeFilter: UpdateTypeFilter | undefined;
     let sortField: OutdatedSortField | undefined;
@@ -181,8 +271,8 @@ export default defineCommand({
       process.exit(1);
     }
 
-    // Check versions with spinner in interactive mode; keep JSON stdout clean.
-    const spinner = asJson ? null : p.spinner();
+    // Check versions with spinner in interactive mode; keep report stdout/files clean.
+    const spinner = asJson || asMarkdown || summaryOnly || Boolean(outputPath) ? null : p.spinner();
     spinner?.start("Checking versions...");
 
     let updates: UpdateInfo[];
@@ -208,11 +298,56 @@ export default defineCommand({
     const visibleUpdates = sortField
       ? sortOutdatedResults(filteredUpdates, sortField)
       : filteredUpdates;
+    const failedGate = shouldFailUpdateCheck(visibleUpdates, exitCode, failOn);
 
-    // JSON output mode
-    if (asJson) {
-      console.log(JSON.stringify(visibleUpdates, null, 2));
-      if (shouldFailUpdateCheck(visibleUpdates, exitCode, failOn)) {
+    // Structured JSON / Markdown report mode (non-mutating check output)
+    if (asJson || asMarkdown) {
+      const serialized = asJson
+        ? JSON.stringify(
+            summaryOnly ? summarizeUpdateEntries(visibleUpdates) : visibleUpdates,
+            null,
+            2,
+          )
+        : formatUpdateMarkdown(visibleUpdates, { summaryOnly });
+      if (outputPath) {
+        const written = writeUpdateOutputFile(outputPath, serialized);
+        console.log(pc.green(`Update report written to ${written}`));
+      } else {
+        console.log(serialized);
+      }
+      if (failedGate) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    const summary = summarizeUpdateEntries(visibleUpdates);
+    const summaryLine = `Summary: ${summary.totalChecked} checked, ${summary.upToDate} up-to-date, ${summary.outdated} outdated (${summary.major} major, ${summary.minor} minor, ${summary.patch} patch)`;
+
+    if (summaryOnly) {
+      if (outputPath) {
+        const written = writeUpdateOutputFile(outputPath, summaryLine);
+        console.log(pc.green(`Update report written to ${written}`));
+      } else {
+        console.log(summaryLine);
+      }
+      if (failedGate) {
+        process.exit(1);
+      }
+      return;
+    }
+
+    if (outputPath) {
+      const lines = [
+        summaryLine,
+        ...visibleUpdates.map(
+          (u) =>
+            `${u.server}: ${u.currentVersion} -> ${u.latestVersion} (${u.hasUpdate ? (u.updateType ?? "outdated") : "up-to-date"})`,
+        ),
+      ];
+      const written = writeUpdateOutputFile(outputPath, lines.join("\n"));
+      console.log(pc.green(`Update report written to ${written}`));
+      if (failedGate) {
         process.exit(1);
       }
       return;
@@ -224,7 +359,7 @@ export default defineCommand({
 
     if (outdated.length === 0) {
       console.log(pc.green("  All servers are up to date."));
-      if (shouldFailUpdateCheck(visibleUpdates, exitCode, failOn)) {
+      if (failedGate) {
         process.exit(1);
       }
       return;

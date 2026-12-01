@@ -1,6 +1,15 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { filterHealthResults, parseConcurrency } from "../../src/commands/health.js";
 import { filterOutdatedResults, parseUpdateTypeFilter } from "../../src/commands/outdated.js";
+import updateCommand, {
+  filterUpdateEntries,
+  formatUpdateMarkdown,
+  summarizeUpdateEntries,
+  writeUpdateOutputFile,
+} from "../../src/commands/update.js";
 import type { UpdateInfo } from "../../src/core/version-checker.js";
 
 describe("health and outdated command helpers", () => {
@@ -62,5 +71,68 @@ describe("health and outdated command helpers", () => {
     expect(filterOutdatedResults(items, false, { type: "minor" }).map((r) => r.server)).toEqual(["git"]);
     expect(filterOutdatedResults(items, false, { server: "memory" }).map((r) => r.server)).toEqual(["memory"]);
     expect(filterOutdatedResults(items, true, { server: "memory" })).toEqual([]);
+  });
+
+  it("update command exposes --markdown, -o/--output, --summary-only and formats reports", () => {
+    const args = updateCommand.args as Record<string, { alias?: string; type?: string }>;
+    expect(args.markdown?.type).toBe("boolean");
+    expect(args.output?.alias).toBe("o");
+    expect(args["summary-only"]?.type).toBe("boolean");
+
+    const sample: UpdateInfo[] = [
+      {
+        server: "fetch|edge",
+        packageName: "@mcp/fetch",
+        currentVersion: "1.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: true,
+        updateType: "major",
+        source: "npm|public",
+      },
+      {
+        server: "git",
+        packageName: "@mcp/git",
+        currentVersion: "1.2.0",
+        latestVersion: "1.2.0",
+        hasUpdate: false,
+        updateType: "none",
+        source: "npm",
+      },
+    ];
+
+    expect(filterUpdateEntries(sample, true).map((u) => u.server)).toEqual(["fetch|edge"]);
+
+    const summary = summarizeUpdateEntries(sample);
+    expect(summary).toEqual({
+      totalChecked: 2,
+      upToDate: 1,
+      outdated: 1,
+      major: 1,
+      minor: 0,
+      patch: 0,
+    });
+
+    const mdFull = formatUpdateMarkdown(sample);
+    expect(mdFull).toContain("## mcpman Update Check Report");
+    expect(mdFull).toContain("- **Servers Checked:** `2`");
+    expect(mdFull).toContain("- **Updates Available:** `1` (`1` major, `0` minor, `0` patch)");
+    expect(mdFull).toContain("| `fetch\\|edge` | `1.0.0` | `2.0.0` | `major` | npm\\|public |");
+
+    const mdSummary = formatUpdateMarkdown(sample, { summaryOnly: true });
+    expect(mdSummary).toContain("- **Up to Date:** `1`");
+    expect(mdSummary).not.toContain("| Server | Current |");
+
+    const mdEmpty = formatUpdateMarkdown([]);
+    expect(mdEmpty).toContain("No servers matching the current filter.");
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "mcpman-update-md-"));
+    try {
+      const target = join(tmpDir, "nested", "update.md");
+      const written = writeUpdateOutputFile(target, mdFull);
+      expect(existsSync(written)).toBe(true);
+      expect(readFileSync(written, "utf-8")).toBe(mdFull);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

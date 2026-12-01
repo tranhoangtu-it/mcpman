@@ -11,7 +11,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("skill & agent JSON list builders (v2.24.0)", () => {
   it("builds sorted JSON report for installed skills", () => {
-    expect(APP_VERSION).toBe("2.53.0");
+    expect(APP_VERSION).toBe("2.54.0");
     expect(buildSkillListJson([])).toEqual({ count: 0, skills: [] });
 
     const sample: InstalledSkill[] = [
