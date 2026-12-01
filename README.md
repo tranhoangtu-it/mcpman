@@ -103,7 +103,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `info` | Show detailed metadata for an MCP server (installed or from registry) |
 | `init` | Initialize mcpman.lock in the current project (`--yes`, `--json`) |
 | `sync` | Sync MCP server configs across all detected AI clients (`--exclude`, `--dry-run`, `--json`, `--exit-code`) |
-| `diff` | Show config diff between two AI clients (`--exclude`, `--json`, `--exit-code`) |
+| `diff` | Show config diff between two AI clients (`--exclude`, `--markdown`, `-o/--output`, `--summary-only`, `--json`, `--exit-code`) |
 | `migrate` | Migrate MCP server configs from one AI client to another |
 | `doctor` | Check MCP server health and configuration (`--exclude`, `--unhealthy`, `--no-plugins`, `--fix`, `--json`) |
 | `status` | Show live process status for installed MCP servers (`--exclude`, `--only-dead`, `--only-alive`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`) |
