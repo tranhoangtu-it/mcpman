@@ -1,6 +1,14 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { failInfo } from "../../src/commands/info.js";
-import { formatSearchJson } from "../../src/commands/search.js";
+import searchCommand, {
+  formatSearchJson,
+  formatSearchMarkdown,
+  summarizeSearchPayload,
+  writeSearchOutputFile,
+} from "../../src/commands/search.js";
 import {
   formatStatusMarkdown,
   hasDeadServers,
@@ -51,6 +59,74 @@ describe("info, search, and status command helpers", () => {
     expect(parsed.registry).toBe("npm");
     expect(parsed.results).toHaveLength(1);
     expect(parsed.plugins).toHaveLength(1);
+  });
+
+  it("summarizeSearchPayload, formatSearchMarkdown, and writeSearchOutputFile handle npm and Smithery reports", () => {
+    const npmPayload = {
+      query: "dicom|fhir",
+      registry: "npm",
+      results: [
+        {
+          name: "dicomguard",
+          version: "0.2.0",
+          description: "DICOM Part 10\nanonymizer | offline",
+          date: "2026-12-01",
+          downloads: 420,
+          keywords: ["dicom"],
+        },
+      ],
+      plugins: [{ name: "phiguard", source: "curated", description: "PHI" }],
+    };
+
+    expect(summarizeSearchPayload(npmPayload)).toEqual({
+      query: "dicom|fhir",
+      registry: "npm",
+      totalResults: 1,
+      verifiedCount: 0,
+      pluginCount: 1,
+      topResultName: "dicomguard",
+    });
+
+    const npmMd = formatSearchMarkdown(npmPayload);
+    expect(npmMd).toContain("## mcpman Search Report");
+    expect(npmMd).toContain("- **Query:** `dicom\\|fhir`");
+    expect(npmMd).toContain("| `dicomguard` | `0.2.0` | `420` | DICOM Part 10 anonymizer \\| offline |");
+
+    const smitheryMd = formatSearchMarkdown({
+      query: "github",
+      registry: "smithery",
+      results: [
+        {
+          name: "github-mcp",
+          description: "GitHub MCP",
+          useCount: 9500,
+          verified: true,
+          homepage: "https://example.com",
+        },
+      ],
+    });
+    expect(smitheryMd).toContain("| `github-mcp` | `yes` | `9500` | GitHub MCP |");
+
+    const summaryOnlyMd = formatSearchMarkdown(npmPayload, { summaryOnly: true });
+    expect(summaryOnlyMd).not.toContain("| Name |");
+    expect(
+      formatSearchMarkdown({ query: "none", registry: "npm", results: [] }),
+    ).toContain("_No MCP servers found matching the query._");
+
+    const dir = mkdtempSync(join(tmpdir(), "mcpman-search-"));
+    try {
+      const outPath = join(dir, "nested", "search.md");
+      const written = writeSearchOutputFile(outPath, npmMd);
+      expect(existsSync(written)).toBe(true);
+      expect(readFileSync(written, "utf-8")).toContain("## mcpman Search Report");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    const args = searchCommand.args as Record<string, { type?: string; alias?: string }>;
+    expect(args.markdown?.type).toBe("boolean");
+    expect(args.output?.alias).toBe("o");
+    expect(args["summary-only"]?.type).toBe("boolean");
   });
 
   it("hasDeadServers detects any dead server accurately", () => {

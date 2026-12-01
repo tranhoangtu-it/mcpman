@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { defineCommand } from "citty";
 import { createSpinner } from "nanospinner";
 import pc from "picocolors";
@@ -22,6 +24,16 @@ function formatDownloads(n: number | undefined): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n);
+}
+
+function escapeMdCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\r", "").replaceAll("\n", " ");
+}
+
+function isSmitheryResult(
+  item: NpmSearchResult | SmitherySearchResult,
+): item is SmitherySearchResult {
+  return "verified" in item || "useCount" in item;
 }
 
 // Print npm results as aligned table
@@ -76,8 +88,89 @@ export interface SearchJsonPayload {
   plugins?: unknown[];
 }
 
-export function formatSearchJson(payload: SearchJsonPayload): string {
+export interface SearchSummary {
+  query: string;
+  registry: string;
+  totalResults: number;
+  verifiedCount: number;
+  pluginCount: number;
+  topResultName: string | null;
+}
+
+export function summarizeSearchPayload(payload: SearchJsonPayload): SearchSummary {
+  const verifiedCount = payload.results.filter(
+    (item) => isSmitheryResult(item) && Boolean(item.verified),
+  ).length;
+  return {
+    query: payload.query,
+    registry: payload.registry,
+    totalResults: payload.results.length,
+    verifiedCount,
+    pluginCount: Array.isArray(payload.plugins) ? payload.plugins.length : 0,
+    topResultName: payload.results[0]?.name ?? null,
+  };
+}
+
+export function formatSearchJson(payload: SearchJsonPayload | SearchSummary): string {
   return JSON.stringify(payload, null, 2);
+}
+
+export function formatSearchMarkdown(
+  payload: SearchJsonPayload,
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const summary = summarizeSearchPayload(payload);
+  const lines: string[] = [
+    "## mcpman Search Report",
+    "",
+    `- **Query:** \`${escapeMdCell(summary.query)}\``,
+    `- **Registry:** \`${escapeMdCell(summary.registry)}\``,
+    `- **Results:** \`${summary.totalResults}\``,
+    `- **Verified:** \`${summary.verifiedCount}\``,
+  ];
+  if (payload.plugins !== undefined) {
+    lines.push(`- **Plugin Matches:** \`${summary.pluginCount}\``);
+  }
+  lines.push("");
+
+  if (options.summaryOnly) {
+    return `${lines.join("\n")}\n`;
+  }
+
+  if (payload.results.length === 0) {
+    lines.push("_No MCP servers found matching the query._", "");
+    return `${lines.join("\n")}\n`;
+  }
+
+  if (payload.registry === "smithery") {
+    lines.push("| Name | Verified | Uses | Description |", "| --- | --- | --- | --- |");
+    for (const item of payload.results) {
+      const s = item as SmitherySearchResult;
+      const verified = s.verified ? "yes" : "no";
+      const uses = s.useCount ? String(s.useCount) : "0";
+      const desc = escapeMdCell(s.description || "(no description)");
+      lines.push(`| \`${escapeMdCell(s.name)}\` | \`${verified}\` | \`${uses}\` | ${desc} |`);
+    }
+  } else {
+    lines.push("| Name | Version | Weekly Downloads | Description |", "| --- | --- | --- | --- |");
+    for (const item of payload.results) {
+      const n = item as NpmSearchResult;
+      const version = escapeMdCell(n.version || "—");
+      const downloads = n.downloads ? String(n.downloads) : "0";
+      const desc = escapeMdCell(n.description || "(no description)");
+      lines.push(`| \`${escapeMdCell(n.name)}\` | \`${version}\` | \`${downloads}\` | ${desc} |`);
+    }
+  }
+
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+export function writeSearchOutputFile(outputPath: string, content: string): string {
+  const resolved = resolve(outputPath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  writeFileSync(resolved, content.endsWith("\n") ? content : `${content}\n`, "utf-8");
+  return resolved;
 }
 
 export default defineCommand({
@@ -106,6 +199,21 @@ export default defineCommand({
       description: "Include plugin registries in search results",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output results as Markdown",
+      default: false,
+    },
+    output: {
+      type: "string",
+      alias: "o",
+      description: "Write search report to a file path",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Emit only aggregate summary counts in JSON or Markdown output",
+      default: false,
+    },
     json: {
       type: "boolean",
       description: "Output results as JSON",
@@ -117,6 +225,16 @@ export default defineCommand({
     const registry = (args.registry as string).toLowerCase();
     const limit = Math.min(Math.max(1, Number.parseInt(args.limit as string, 10) || 20), 100);
     const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(args["summary-only"]);
+    const rawOutput = args.output;
+    const outputPath =
+      typeof rawOutput === "string" && rawOutput.trim().length > 0 ? rawOutput.trim() : undefined;
+
+    if (asJson && asMarkdown) {
+      console.error(pc.red("  Error: --json and --markdown cannot be used together."));
+      process.exit(1);
+    }
 
     if (registry !== "npm" && registry !== "smithery") {
       const msg = `Unknown registry "${registry}". Use "npm" or "smithery".`;
@@ -128,77 +246,57 @@ export default defineCommand({
       process.exit(1);
     }
 
-    const spinner = asJson
-      ? null
-      : createSpinner(`Searching ${registry} for "${query}"...`).start();
+    const spinner =
+      asJson || asMarkdown || Boolean(outputPath)
+        ? null
+        : createSpinner(`Searching ${registry} for "${query}"...`).start();
 
-    if (registry === "npm") {
-      const results = await searchNpm(query, limit);
-      spinner?.stop();
-
-      if (asJson) {
-        const plugins = args.all ? await searchPlugins(query, limit) : undefined;
-        console.log(
-          formatSearchJson({
-            query,
-            registry,
-            results,
-            ...(plugins !== undefined ? { plugins } : {}),
-          }),
-        );
-        return;
-      }
-
-      if (results.length === 0) {
-        console.log(pc.dim(`\n  No results found for "${query}" on npm.\n`));
-        return;
-      }
-
-      console.log(
-        pc.bold(
-          `\n  mcpman search — npm (${results.length} result${results.length !== 1 ? "s" : ""})\n`,
-        ),
-      );
-      printNpmResults(results, query);
-      console.log(pc.dim("\n  Install with: mcpman install <name>\n"));
-
-      if (args.all) {
-        await printPluginResults(query, limit);
-      }
-      return;
-    }
-
-    // Smithery
-    const results = await searchSmithery(query, limit);
+    const results =
+      registry === "npm" ? await searchNpm(query, limit) : await searchSmithery(query, limit);
     spinner?.stop();
 
-    if (asJson) {
+    if (asJson || asMarkdown || Boolean(outputPath)) {
       const plugins = args.all ? await searchPlugins(query, limit) : undefined;
-      console.log(
-        formatSearchJson({
-          query,
-          registry,
-          results,
-          ...(plugins !== undefined ? { plugins } : {}),
-        }),
-      );
+      const payload: SearchJsonPayload = {
+        query,
+        registry,
+        results,
+        ...(plugins !== undefined ? { plugins } : {}),
+      };
+      const rendered = asJson
+        ? formatSearchJson(summaryOnly ? summarizeSearchPayload(payload) : payload)
+        : formatSearchMarkdown(payload, { summaryOnly });
+
+      if (outputPath) {
+        const writtenPath = writeSearchOutputFile(outputPath, rendered);
+        if (!asJson && !asMarkdown) {
+          console.log(pc.green(`  Search report written to ${writtenPath}`));
+        }
+      } else {
+        console.log(rendered);
+      }
       return;
     }
 
     if (results.length === 0) {
-      console.log(pc.dim(`\n  No results found for "${query}" on Smithery.\n`));
+      const label = registry === "smithery" ? "Smithery" : "npm";
+      console.log(pc.dim(`\n  No results found for "${query}" on ${label}.\n`));
       return;
     }
 
+    const label = registry === "smithery" ? "Smithery" : "npm";
     console.log(
       pc.bold(
-        `\n  mcpman search — Smithery (${results.length} result${results.length !== 1 ? "s" : ""})\n`,
+        `\n  mcpman search — ${label} (${results.length} result${results.length !== 1 ? "s" : ""})\n`,
       ),
     );
-    printSmitheryResults(results, query);
+    if (registry === "smithery") {
+      printSmitheryResults(results as SmitherySearchResult[], query);
+    } else {
+      printNpmResults(results as NpmSearchResult[], query);
+    }
     console.log(pc.dim("\n  Install with: mcpman install <name>\n"));
 
-    // Plugin search (append if --all flag)
     if (args.all) {
       await printPluginResults(query, limit);
     }
