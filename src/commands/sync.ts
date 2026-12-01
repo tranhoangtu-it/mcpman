@@ -11,6 +11,8 @@
  *   --json       Output structured JSON report
  */
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { defineCommand } from "citty";
 import pc from "picocolors";
@@ -80,6 +82,126 @@ export function buildSyncJsonReport(opts: {
   };
 }
 
+function escapeSyncMdCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\r", "").replaceAll("\n", " ");
+}
+
+/**
+ * Formats a sync JSON report as a GitHub-Flavored Markdown report.
+ */
+export function formatSyncMarkdown(
+  report: SyncJsonReport,
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const modeLabel = report.dryRun ? "dry-run" : "apply";
+  const statusLabel = report.inSync ? "IN_SYNC" : "DRIFT_DETECTED";
+  const lines: string[] = [
+    "## mcpman Sync Report",
+    "",
+    `- **Source:** \`${escapeSyncMdCell(report.source)}\``,
+    `- **Mode:** \`${modeLabel}\``,
+    `- **Status:** \`${statusLabel}\``,
+    `- **Counts:** \`+${report.counts.add}\` add, \`-${report.counts.remove}\` remove, \`?${report.counts.extra}\` extra, \`${report.counts.ok}\` ok`,
+  ];
+  if (report.applied !== undefined || report.removed !== undefined || report.failed !== undefined) {
+    lines.push(
+      `- **Applied:** \`${report.applied ?? 0}\` added, \`${report.removed ?? 0}\` removed, \`${report.failed ?? 0}\` failed`,
+    );
+  }
+  lines.push("");
+
+  if (options.summaryOnly) {
+    return lines.join("\n");
+  }
+
+  if (report.actions.length === 0) {
+    lines.push("_No sync actions generated._", "");
+    return lines.join("\n");
+  }
+
+  lines.push("| Server | Client | Action |");
+  lines.push("|---|---|---|");
+  for (const act of report.actions) {
+    const clientLabel = CLIENT_DISPLAY[act.client] ?? act.client;
+    lines.push(
+      `| \`${escapeSyncMdCell(act.server)}\` | ${escapeSyncMdCell(clientLabel)} (\`${act.client}\`) | \`${act.action}\` |`,
+    );
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+/**
+ * Writes formatted sync report content to disk, creating missing parent directories if needed.
+ */
+export function writeSyncOutputFile(outputPath: string, content: string): string {
+  const resolved = resolve(outputPath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const normalized = content.endsWith("\n") ? content : `${content}\n`;
+  writeFileSync(resolved, normalized, "utf-8");
+  return resolved;
+}
+
+function buildSyncSummaryOnlyPayload(report: SyncJsonReport): Record<string, unknown> {
+  return {
+    source: report.source,
+    dryRun: report.dryRun,
+    inSync: report.inSync,
+    counts: report.counts,
+    ...(report.applied !== undefined
+      ? {
+          applied: report.applied,
+          removed: report.removed,
+          failed: report.failed,
+          errors: report.errors,
+        }
+      : {}),
+  };
+}
+
+function emitStructuredSyncOutput(opts: {
+  asJson: boolean;
+  asMarkdown: boolean;
+  summaryOnly: boolean;
+  outputPath?: string;
+  report: SyncJsonReport;
+}): boolean {
+  const { asJson, asMarkdown, summaryOnly, outputPath, report } = opts;
+  if (asMarkdown) {
+    const md = formatSyncMarkdown(report, { summaryOnly });
+    if (outputPath) {
+      const written = writeSyncOutputFile(outputPath, md);
+      console.log(pc.dim(`  Sync report written to ${written}`));
+    } else {
+      console.log(md);
+    }
+    return true;
+  }
+  if (asJson) {
+    const payload = summaryOnly ? buildSyncSummaryOnlyPayload(report) : report;
+    const jsonText = JSON.stringify(payload, null, 2);
+    if (outputPath) {
+      writeSyncOutputFile(outputPath, jsonText);
+    }
+    console.log(jsonText);
+    return true;
+  }
+  if (summaryOnly) {
+    const { add, remove, extra, ok } = report.counts;
+    const modeLabel = report.dryRun ? "dry-run" : "apply";
+    const statusLabel = report.inSync ? "IN_SYNC" : "DRIFT_DETECTED";
+    const summaryLine = `mcpman sync (${report.source}, ${modeLabel}): ${statusLabel} | +${add} add | -${remove} remove | ?${extra} extra | ${ok} ok`;
+    if (outputPath) {
+      const written = writeSyncOutputFile(outputPath, summaryLine);
+      console.log(pc.dim(`  Sync summary written to ${written}`));
+    } else {
+      console.log(`\n  ${summaryLine}\n`);
+    }
+    return true;
+  }
+  return false;
+}
+
 const VALID_CLIENTS: ClientType[] = [
   "claude-desktop",
   "cursor",
@@ -134,15 +256,42 @@ export default defineCommand({
       description: "Output structured JSON report (skips confirmation prompt)",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output Markdown sync report (skips confirmation prompt)",
+      default: false,
+    },
+    output: {
+      type: "string",
+      description: "Write --json, --markdown, or summary report to file",
+      alias: "o",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only summary counts without individual action rows",
+      default: false,
+    },
   },
   async run({ args }) {
     const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath =
+      typeof args.output === "string" ? args.output.trim() || undefined : undefined;
     const exitOnDrift = Boolean(args["exit-code"] ?? (args as Record<string, unknown>).exitCode);
     const dryRun = Boolean(args["dry-run"] ?? (args as Record<string, unknown>).dryRun);
     const excludeServers = parseDoctorExcludeList(args.exclude as string | undefined);
     const sourceLabel = (args.source as string | undefined) ?? "lockfile";
 
-    if (!asJson) {
+    if (asJson && asMarkdown) {
+      p.log.error("Cannot combine --json and --markdown.");
+      process.exit(1);
+    }
+
+    const quietUi = asJson || asMarkdown || summaryOnly;
+    if (!quietUi) {
       p.intro(`${pc.cyan("mcpman sync")}`);
     }
 
@@ -159,21 +308,22 @@ export default defineCommand({
     }
 
     // Read client configs
-    const spinner = asJson ? null : p.spinner();
+    const spinner = quietUi ? null : p.spinner();
     spinner?.start("Detecting clients and reading configs...");
     const { configs, handlers } = await getClientConfigs();
     spinner?.stop(`Found ${configs.size} client(s)`);
 
     if (configs.size === 0) {
-      if (asJson) {
-        console.log(
-          JSON.stringify(
-            buildSyncJsonReport({ source: sourceLabel, dryRun, actions: [] }),
-            null,
-            2,
-          ),
-        );
-      } else {
+      const emptyReport = buildSyncJsonReport({ source: sourceLabel, dryRun, actions: [] });
+      if (
+        !emitStructuredSyncOutput({
+          asJson,
+          asMarkdown,
+          summaryOnly,
+          outputPath,
+          report: emptyReport,
+        })
+      ) {
         p.log.warn(
           "No AI clients detected. Install Claude Desktop, Cursor, VS Code, Windsurf, Claude Code, Roo Code, Codex CLI, OpenCode, Continue, or Zed first.",
         );
@@ -194,7 +344,7 @@ export default defineCommand({
         }
         process.exit(1);
       }
-      if (!asJson) {
+      if (!quietUi) {
         p.log.info(`Using ${CLIENT_DISPLAY[sourceClient]} as source of truth`);
       }
       actions = computeDiffFromClient(sourceClient, configs, diffOptions);
@@ -208,22 +358,27 @@ export default defineCommand({
     const extraCount = actions.filter((a) => a.action === "extra").length;
     const removeCount = actions.filter((a) => a.action === "remove").length;
 
-    if (!asJson) {
+    if (!quietUi) {
       printDiffTable(actions);
     }
 
     if (addCount === 0 && removeCount === 0 && extraCount === 0) {
-      if (asJson) {
-        console.log(
-          JSON.stringify(buildSyncJsonReport({ source: sourceLabel, dryRun, actions }), null, 2),
-        );
-      } else {
+      const inSyncReport = buildSyncJsonReport({ source: sourceLabel, dryRun, actions });
+      if (
+        !emitStructuredSyncOutput({
+          asJson,
+          asMarkdown,
+          summaryOnly,
+          outputPath,
+          report: inSyncReport,
+        })
+      ) {
         p.outro(pc.green("All clients are in sync."));
       }
       process.exit(0);
     }
 
-    if (!asJson) {
+    if (!quietUi) {
       const parts: string[] = [];
       if (addCount > 0) parts.push(pc.green(`${addCount} to add`));
       if (removeCount > 0) parts.push(pc.red(`${removeCount} to remove`));
@@ -232,37 +387,39 @@ export default defineCommand({
     }
 
     if (dryRun) {
-      if (asJson) {
-        console.log(
-          JSON.stringify(
-            buildSyncJsonReport({ source: sourceLabel, dryRun: true, actions }),
-            null,
-            2,
-          ),
-        );
-      } else {
+      const dryReport = buildSyncJsonReport({ source: sourceLabel, dryRun: true, actions });
+      if (
+        !emitStructuredSyncOutput({
+          asJson,
+          asMarkdown,
+          summaryOnly,
+          outputPath,
+          report: dryReport,
+        })
+      ) {
         p.outro(pc.dim("Dry run — no changes applied."));
       }
       process.exit(exitOnDrift && (addCount > 0 || removeCount > 0) ? 1 : 0);
     }
 
     if (addCount === 0 && removeCount === 0) {
-      if (asJson) {
-        console.log(
-          JSON.stringify(
-            buildSyncJsonReport({ source: sourceLabel, dryRun: false, actions }),
-            null,
-            2,
-          ),
-        );
-      } else {
+      const noAddReport = buildSyncJsonReport({ source: sourceLabel, dryRun: false, actions });
+      if (
+        !emitStructuredSyncOutput({
+          asJson,
+          asMarkdown,
+          summaryOnly,
+          outputPath,
+          report: noAddReport,
+        })
+      ) {
         p.outro(pc.dim("No additions needed. Extra servers left untouched."));
       }
       process.exit(0);
     }
 
-    // Confirm before applying (non-interactive when --yes or --json is set)
-    if (!args.yes && !asJson) {
+    // Confirm before applying (non-interactive when --yes, --json, --markdown, or --summary-only is set)
+    if (!args.yes && !quietUi) {
       const actionParts: string[] = [];
       if (addCount > 0) actionParts.push(`${addCount} addition(s)`);
       if (removeCount > 0) actionParts.push(`${removeCount} removal(s)`);
@@ -281,14 +438,21 @@ export default defineCommand({
     const result = await applySyncActions(actions, handlers);
     spinner?.stop("Done");
 
-    if (asJson) {
-      console.log(
-        JSON.stringify(
-          buildSyncJsonReport({ source: sourceLabel, dryRun: false, actions, result }),
-          null,
-          2,
-        ),
-      );
+    const appliedReport = buildSyncJsonReport({
+      source: sourceLabel,
+      dryRun: false,
+      actions,
+      result,
+    });
+    if (
+      emitStructuredSyncOutput({
+        asJson,
+        asMarkdown,
+        summaryOnly,
+        outputPath,
+        report: appliedReport,
+      })
+    ) {
       process.exit(result.failed > 0 ? 1 : 0);
     }
 

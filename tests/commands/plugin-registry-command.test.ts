@@ -10,7 +10,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("plugin & registry JSON list builders (v2.22.0)", () => {
   it("builds structured JSON report for plugins", () => {
-    expect(APP_VERSION).toBe("2.50.0");
+    expect(APP_VERSION).toBe("2.51.0");
     expect(buildPluginListJson([])).toEqual({ count: 0, plugins: [] });
     expect(
       buildPluginListJson([

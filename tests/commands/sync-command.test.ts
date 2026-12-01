@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@clack/prompts", () => ({
@@ -20,7 +23,12 @@ vi.mock("../../src/core/sync-engine.js", () => ({
 
 import { readLockfile } from "../../src/core/lockfile.js";
 import { applySyncActions, getClientConfigs } from "../../src/core/sync-engine.js";
-import syncCommand, { buildSyncJsonReport, filterSyncActions } from "../../src/commands/sync.js";
+import syncCommand, {
+  buildSyncJsonReport,
+  filterSyncActions,
+  formatSyncMarkdown,
+  writeSyncOutputFile,
+} from "../../src/commands/sync.js";
 
 describe("sync command --json and --exit-code enhancements (v2.18.0)", () => {
   beforeEach(() => {
@@ -196,6 +204,122 @@ describe("sync command --json and --exit-code enhancements (v2.18.0)", () => {
     } finally {
       logSpy.mockRestore();
       exitSpy.mockRestore();
+    }
+  });
+
+  it("formats Markdown sync reports, summary-only output, and writes --output cleanly", async () => {
+    expect(syncCommand.args?.markdown?.type).toBe("boolean");
+    expect(syncCommand.args?.output?.alias).toBe("o");
+    expect(syncCommand.args?.["summary-only"]?.type).toBe("boolean");
+
+    const cleanReport = buildSyncJsonReport({
+      source: "lockfile",
+      dryRun: true,
+      actions: [],
+    });
+    const cleanMd = formatSyncMarkdown(cleanReport);
+    expect(cleanMd).toContain("## mcpman Sync Report");
+    expect(cleanMd).toContain("- **Status:** `IN_SYNC`");
+    expect(cleanMd).toContain("_No sync actions generated._");
+
+    const appliedReport = buildSyncJsonReport({
+      source: "cursor",
+      dryRun: false,
+      actions: [{ server: "fetch|v2", client: "vscode", action: "add" }],
+      result: { applied: 1, removed: 0, failed: 0, errors: [] },
+    });
+    const fullMd = formatSyncMarkdown(appliedReport);
+    expect(fullMd).toContain("- **Status:** `DRIFT_DETECTED`");
+    expect(fullMd).toContain("- **Applied:** `1` added, `0` removed, `0` failed");
+    expect(fullMd).toContain("| `fetch\\|v2` |");
+
+    const summaryOnlyMd = formatSyncMarkdown(appliedReport, { summaryOnly: true });
+    expect(summaryOnlyMd).toContain("- **Counts:** `+1` add");
+    expect(summaryOnlyMd).not.toContain("| Server | Client |");
+
+    vi.mocked(readLockfile).mockReturnValue({
+      lockfileVersion: 1,
+      servers: {
+        fetch: {
+          version: "1.0.0",
+          source: "npm",
+          resolved: "mcp-server-fetch",
+          envVars: [],
+          installedAt: "",
+          clients: ["cursor"],
+        },
+      },
+    });
+    vi.mocked(getClientConfigs).mockResolvedValue({
+      configs: new Map([["cursor", { servers: {} }]]),
+      handlers: new Map(),
+    });
+
+    const tmpRoot = mkdtempSync(join(tmpdir(), "mcpman-sync-out-"));
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((msg) => {
+      logs.push(String(msg));
+    });
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit:${code}`);
+    }) as never);
+
+    try {
+      const helperPath = writeSyncOutputFile(
+        join(tmpRoot, "nested", "helper.txt"),
+        "mcpman sync helper",
+      );
+      expect(readFileSync(helperPath, "utf-8")).toBe("mcpman sync helper\n");
+
+      const outMd = join(tmpRoot, "reports", "sync.md");
+      await expect(
+        syncCommand.run?.({
+          args: {
+            "dry-run": true,
+            remove: false,
+            yes: false,
+            "exit-code": true,
+            json: false,
+            markdown: true,
+            output: outMd,
+            "summary-only": false,
+            _: [],
+          },
+        } as never),
+      ).rejects.toThrow("exit:1");
+
+      const writtenMd = readFileSync(outMd, "utf-8");
+      expect(writtenMd).toContain("## mcpman Sync Report");
+      expect(writtenMd).toContain("| `fetch` |");
+
+      logs.length = 0;
+      await expect(
+        syncCommand.run?.({
+          args: {
+            "dry-run": true,
+            remove: false,
+            yes: false,
+            "exit-code": false,
+            json: true,
+            markdown: false,
+            "summary-only": true,
+            _: [],
+          },
+        } as never),
+      ).rejects.toThrow("exit:0");
+
+      const summaryJson = JSON.parse(logs[0] ?? "{}") as {
+        inSync: boolean;
+        counts: { add: number };
+        actions?: unknown;
+      };
+      expect(summaryJson.inSync).toBe(false);
+      expect(summaryJson.counts.add).toBe(1);
+      expect(summaryJson.actions).toBeUndefined();
+    } finally {
+      logSpy.mockRestore();
+      exitSpy.mockRestore();
+      rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 });
