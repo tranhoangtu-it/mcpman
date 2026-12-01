@@ -1,3 +1,3 @@
 export const APP_NAME = "mcpman";
-export const APP_VERSION = "2.52.0";
+export const APP_VERSION = "2.53.0";
 export const APP_DESCRIPTION = "The package manager for MCP servers";

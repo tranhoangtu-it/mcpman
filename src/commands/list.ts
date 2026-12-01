@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { defineCommand } from "citty";
 import pc from "picocolors";
 import { quickHealthProbe } from "../core/health-checker.js";
@@ -11,6 +13,120 @@ const STATUS_ICON = {
   unhealthy: pc.red("●"),
   unknown: pc.dim("○"),
 };
+
+export type ListServerStatus = "healthy" | "unhealthy" | "unknown";
+
+export interface ListSummary {
+  total: number;
+  healthy: number;
+  unhealthy: number;
+  unknown: number;
+  clientCount: number;
+}
+
+export interface ListServerEntry {
+  name: string;
+  clients: string[];
+  status: ListServerStatus;
+  config: {
+    type?: string;
+    url?: string;
+    command?: string;
+    args?: string[];
+  };
+}
+
+function escapeListMdCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\r", "").replaceAll("\n", " ");
+}
+
+function formatServerCommandText(config: ListServerEntry["config"]): string {
+  const isRemote = config.type === "http" || config.type === "sse";
+  const text = isRemote
+    ? `[${config.type}] ${config.url ?? ""}`
+    : `${config.command ?? ""}${config.args ? ` ${config.args.join(" ")}` : ""}`;
+  return text.trim() || "—";
+}
+
+/**
+ * Computes health and client-coverage totals for an installed server list.
+ */
+export function summarizeInstalledServerList(
+  servers: Array<{ clients: string[]; status: ListServerStatus }>,
+): ListSummary {
+  const clientSet = new Set<string>();
+  let healthy = 0;
+  let unhealthy = 0;
+  let unknown = 0;
+
+  for (const s of servers) {
+    for (const c of s.clients) {
+      clientSet.add(c);
+    }
+    if (s.status === "healthy") healthy += 1;
+    else if (s.status === "unhealthy") unhealthy += 1;
+    else unknown += 1;
+  }
+
+  return {
+    total: servers.length,
+    healthy,
+    unhealthy,
+    unknown,
+    clientCount: clientSet.size,
+  };
+}
+
+/**
+ * Formats installed MCP servers as a GitHub-Flavored Markdown inventory report.
+ */
+export function formatListMarkdown(
+  servers: ListServerEntry[],
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const summary = summarizeInstalledServerList(servers);
+  const lines: string[] = [
+    "## mcpman Installed Servers Report",
+    "",
+    `- **Total Servers:** \`${summary.total}\``,
+    `- **Clients:** \`${summary.clientCount}\``,
+    `- **Healthy:** \`${summary.healthy}\``,
+    `- **Unhealthy:** \`${summary.unhealthy}\``,
+    `- **Unknown:** \`${summary.unknown}\``,
+    "",
+  ];
+
+  if (options.summaryOnly) {
+    return `${lines.join("\n")}\n`;
+  }
+
+  if (servers.length === 0) {
+    lines.push("_No MCP servers installed._", "");
+    return `${lines.join("\n")}\n`;
+  }
+
+  lines.push("| Server | Clients | Command / URL | Status |", "|---|---|---|---|");
+  for (const s of servers) {
+    const clientsCell = escapeListMdCell(formatClients(s.clients) || "—");
+    const cmdCell = escapeListMdCell(formatServerCommandText(s.config));
+    lines.push(
+      `| \`${escapeListMdCell(s.name)}\` | ${clientsCell} | \`${cmdCell}\` | \`${s.status}\` |`,
+    );
+  }
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Writes list report output to disk, creating missing parent directories if needed.
+ */
+export function writeListOutputFile(filePath: string, content: string): string {
+  const resolved = resolve(filePath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const normalized = content.endsWith("\n") ? content : `${content}\n`;
+  writeFileSync(resolved, normalized, "utf-8");
+  return resolved;
+}
 
 export function filterInstalledServerList<T extends { name: string }>(
   servers: T[],
@@ -56,18 +172,83 @@ export default defineCommand({
       description: "Output as JSON",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output Markdown server inventory report",
+      default: false,
+    },
+    output: {
+      type: "string",
+      alias: "o",
+      description: "Write --json, --markdown, or summary report payload to a file",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only aggregate server and health counts",
+      default: false,
+    },
   },
   async run({ args }) {
+    const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath =
+      typeof args.output === "string" ? args.output.trim() || undefined : undefined;
+
+    if (asJson && asMarkdown) {
+      console.error(pc.red("Cannot combine --json and --markdown."));
+      process.exitCode = 1;
+      return;
+    }
+
     const allServers = await getInstalledServers(args.client);
     const serverFilter = typeof args.server === "string" ? args.server.trim() : "";
     const excludeList = parseDoctorExcludeList(args.exclude as string | undefined);
     const servers = filterInstalledServerList(allServers, serverFilter, excludeList);
 
     if (servers.length === 0) {
-      if (args.json) {
-        json({ servers: [], total: 0 });
+      if (asMarkdown) {
+        const md = formatListMarkdown([], { summaryOnly });
+        if (outputPath) {
+          const written = writeListOutputFile(outputPath, md);
+          console.log(pc.dim(`  List report written to ${written}`));
+        } else {
+          process.stdout.write(md);
+        }
         return;
       }
+
+      if (asJson) {
+        const payload = summaryOnly
+          ? { summary: summarizeInstalledServerList([]), total: 0 }
+          : { servers: [], total: 0 };
+        if (outputPath) {
+          writeListOutputFile(outputPath, JSON.stringify(payload, null, 2));
+        }
+        json(payload);
+        return;
+      }
+
+      if (summaryOnly) {
+        const payload = { summary: summarizeInstalledServerList([]), total: 0 };
+        const jsonText = JSON.stringify(payload, null, 2);
+        if (outputPath) {
+          const written = writeListOutputFile(outputPath, jsonText);
+          console.log(pc.dim(`  List summary written to ${written}`));
+        } else {
+          console.log(jsonText);
+        }
+        return;
+      }
+
+      if (outputPath) {
+        const written = writeListOutputFile(outputPath, formatListMarkdown([]));
+        console.log(pc.dim(`  List report written to ${written}`));
+        return;
+      }
+
       const clientFilter = args.client ? ` for client "${args.client}"` : "";
       const nameFilter = serverFilter ? ` matching "${serverFilter}"` : "";
       const excludeFilter = excludeList.length > 0 ? ` (excluding ${excludeList.join(", ")})` : "";
@@ -89,16 +270,54 @@ export default defineCommand({
           })),
         );
 
-    if (args.json) {
-      json({
-        servers: withStatus.map((s) => ({
-          name: s.name,
-          clients: s.clients,
-          status: s.status,
-          config: s.config,
-        })),
+    if (asMarkdown) {
+      const md = formatListMarkdown(withStatus, { summaryOnly });
+      if (outputPath) {
+        const written = writeListOutputFile(outputPath, md);
+        console.log(pc.dim(`  List report written to ${written}`));
+      } else {
+        process.stdout.write(md);
+      }
+      return;
+    }
+
+    if (asJson) {
+      const payload = summaryOnly
+        ? { summary: summarizeInstalledServerList(withStatus), total: withStatus.length }
+        : {
+            servers: withStatus.map((s) => ({
+              name: s.name,
+              clients: s.clients,
+              status: s.status,
+              config: s.config,
+            })),
+            total: withStatus.length,
+          };
+      if (outputPath) {
+        writeListOutputFile(outputPath, JSON.stringify(payload, null, 2));
+      }
+      json(payload);
+      return;
+    }
+
+    if (summaryOnly) {
+      const payload = {
+        summary: summarizeInstalledServerList(withStatus),
         total: withStatus.length,
-      });
+      };
+      const jsonText = JSON.stringify(payload, null, 2);
+      if (outputPath) {
+        const written = writeListOutputFile(outputPath, jsonText);
+        console.log(pc.dim(`  List summary written to ${written}`));
+      } else {
+        console.log(jsonText);
+      }
+      return;
+    }
+
+    if (outputPath) {
+      const written = writeListOutputFile(outputPath, formatListMarkdown(withStatus));
+      console.log(pc.dim(`  List report written to ${written}`));
       return;
     }
 
