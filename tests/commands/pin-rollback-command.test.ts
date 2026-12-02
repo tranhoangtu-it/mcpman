@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/core/lockfile.js", () => ({
@@ -22,7 +25,15 @@ vi.mock("../../src/core/rollback-service.js", () => ({
 import { readLockfile } from "../../src/core/lockfile.js";
 import { getPinnedVersion, listPins, pinServer, unpinServer } from "../../src/core/pin-service.js";
 import { listSnapshots, readSnapshot, restoreSnapshot } from "../../src/core/rollback-service.js";
-import pinCommand, { formatPinListJson, resolveBatchPinTargets } from "../../src/commands/pin.js";
+import pinCommand, {
+  filterPinList,
+  formatPinListJson,
+  formatPinListMarkdown,
+  parsePinExcludes,
+  resolveBatchPinTargets,
+  summarizePinList,
+  writePinReportOutput,
+} from "../../src/commands/pin.js";
 import rollbackCommand, { buildSnapshotListJson } from "../../src/commands/rollback.js";
 
 describe("pin and rollback command enhancements (v2.17.0)", () => {
@@ -148,6 +159,135 @@ describe("pin and rollback command enhancements (v2.17.0)", () => {
       expect(restored.index).toBe(0);
     } finally {
       logSpy.mockRestore();
+    }
+  });
+
+  it("pin command supports --exclude, --markdown, --summary-only, -o/--output & conflict guard (v2.61.0)", async () => {
+    expect([...parsePinExcludes(" alpha , , beta ")]).toEqual(["alpha", "beta"]);
+    expect([...parsePinExcludes(["alpha,gamma", " beta "])]).toEqual(["alpha", "gamma", "beta"]);
+
+    const lockfile = {
+      servers: {
+        alpha: { version: "1.0.0", source: "npm" as const, resolved: "", envVars: [], installedAt: "" },
+        beta: { version: "2.1.0", source: "npm" as const, resolved: "", envVars: [], installedAt: "" },
+        gamma: { version: "3.0.0", source: "npm" as const, resolved: "", envVars: [], installedAt: "" },
+      },
+    };
+    expect(resolveBatchPinTargets(lockfile, { all: true, exclude: "beta" })).toEqual([
+      "alpha",
+      "gamma",
+    ]);
+
+    const rawPins = [
+      { server: "alpha", version: "1.0.0" },
+      { server: "beta", version: "2.0.0" },
+      { server: "orphan", version: "0.5.0" },
+    ];
+    const filtered = filterPinList(rawPins, "orphan");
+    expect(filtered.map((p) => p.server)).toEqual(["alpha", "beta"]);
+
+    expect(summarizePinList(lockfile, rawPins)).toEqual({
+      pinnedCount: 3,
+      totalServers: 3,
+      unpinnedCount: 1,
+      driftCount: 1,
+      missingFromLockfileCount: 1,
+    });
+
+    const mdFull = formatPinListMarkdown(lockfile, rawPins);
+    expect(mdFull).toContain("# MCP Server Pins");
+    expect(mdFull).toContain("| `beta` | `2.0.0` | `2.1.0` | drift |");
+    expect(mdFull).toContain("| `orphan` | `0.5.0` | _not installed_ | missing |");
+
+    const mdSummary = formatPinListMarkdown(lockfile, rawPins, { summaryOnly: true });
+    expect(mdSummary).toContain("- **Pinned:** 3 / 3 (1 unpinned, 1 drift, 1 missing from lockfile)");
+    expect(mdSummary).not.toContain("| Server |");
+
+    vi.mocked(readLockfile).mockReturnValue({
+      lockfileVersion: 1,
+      servers: lockfile.servers,
+    });
+    vi.mocked(listPins).mockReturnValue(rawPins);
+    vi.mocked(getPinnedVersion).mockReturnValue(null);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcpman-pin-v261-"));
+    const outFile = path.join(tmpDir, "reports", "pins.md");
+    const logs: string[] = [];
+    const errors: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((msg) => {
+      logs.push(String(msg));
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation((msg) => {
+      errors.push(String(msg));
+    });
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+
+    try {
+      await pinCommand.run?.({
+        args: {
+          list: true,
+          markdown: true,
+          exclude: "orphan",
+          output: outFile,
+          unpin: false,
+          all: false,
+          json: false,
+          "summary-only": false,
+          _: [],
+        },
+      } as never);
+      expect(fs.existsSync(outFile)).toBe(true);
+      const writtenMd = fs.readFileSync(outFile, "utf8");
+      expect(writtenMd).toContain("| `alpha` | `1.0.0` | `1.0.0` | match |");
+      expect(writtenMd).not.toContain("orphan");
+      expect(logs[0]).toContain("Pin report written to");
+
+      const directPath = writePinReportOutput(path.join(tmpDir, "extra.txt"), "ok");
+      expect(fs.readFileSync(directPath, "utf8")).toBe("ok\n");
+
+      await pinCommand.run?.({
+        args: {
+          list: true,
+          json: true,
+          "summary-only": true,
+          unpin: false,
+          all: false,
+          markdown: false,
+          _: [],
+        },
+      } as never);
+      const sumJson = JSON.parse(logs[1] ?? "{}") as {
+        pinnedCount: number;
+        driftCount: number;
+        missingFromLockfileCount: number;
+      };
+      expect(sumJson.pinnedCount).toBe(3);
+      expect(sumJson.driftCount).toBe(1);
+      expect(sumJson.missingFromLockfileCount).toBe(1);
+
+      await pinCommand.run?.({
+        args: { all: true, exclude: "beta", json: true, list: false, unpin: false, _: [] },
+      } as never);
+      expect(pinServer).toHaveBeenCalledWith("alpha", "1.0.0");
+      expect(pinServer).toHaveBeenCalledWith("gamma", "3.0.0");
+      expect(pinServer).not.toHaveBeenCalledWith("beta", expect.anything());
+
+      await pinCommand.run?.({
+        args: { all: true, unpin: true, exclude: "alpha,orphan", json: true, list: false, _: [] },
+      } as never);
+      expect(unpinServer).toHaveBeenCalledWith("beta");
+      expect(unpinServer).not.toHaveBeenCalledWith("alpha");
+
+      await pinCommand.run?.({
+        args: { list: true, json: true, markdown: true, unpin: false, all: false, _: [] },
+      } as never);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(errors[0]).toContain("cannot be used together");
+    } finally {
+      logSpy.mockRestore();
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
