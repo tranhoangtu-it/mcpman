@@ -64,7 +64,7 @@ mcpman install
 - **Lockfile.** `mcpman init` creates `mcpman.lock`. `mcpman install` with no arguments restores from it, and `rollback` restores a previous snapshot.
 - **Drift detection.** `mcpman sync` shows a diff table of what is missing or extra in each client, with `--dry-run`, `--remove`, and `--source <client>` to use one client as the source of truth.
 - **Secrets vault.** `mcpman secrets` stores encrypted secrets, and `mcpman run` starts a server with the secrets injected.
-- **Diagnostics.** `doctor` (`--unhealthy`, `--exclude`, `--no-plugins`, `--fix`, `--markdown`, `-o/--output`, `--summary-only`, `--json`), `why` (`--client`, `--orphaned`, `--exit-code`), `status` (`--exclude`, `--only-dead`, `--only-alive`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`), `health` (`--exclude`, `--concurrency`, `--unhealthy`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`), `test`, `bench` (JSON-RPC initialize latency), and `audit` (security vulnerabilities, trust scores, `--exclude`, `--only-vulnerable`, `--sarif` CI output, `--markdown`, `-o/--output`, `--summary-only`, and `--fail-on` severity gate).
+- **Diagnostics.** `doctor` (`--unhealthy`, `--exclude`, `--no-plugins`, `--fix`, `--markdown`, `-o/--output`, `--summary-only`, `--json`), `why` (`--client`, `--orphaned`, `--exit-code`, `--markdown`, `--output`, `--summary-only`), `status` (`--exclude`, `--only-dead`, `--only-alive`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`), `health` (`--exclude`, `--concurrency`, `--unhealthy`, `--markdown`, `-o/--output`, `--summary-only`, `--exit-code`, `--json`), `test`, `bench` (JSON-RPC initialize latency), and `audit` (security vulnerabilities, trust scores, `--exclude`, `--only-vulnerable`, `--sarif` CI output, `--markdown`, `-o/--output`, `--summary-only`, and `--fail-on` severity gate).
 - **Version control.** `outdated`, `update`, `pin`, and `rollback`.
 - **Team sharing.** `mcpman team` manages a shared config in `.mcpman/team.json`.
 - **Runs as an MCP server itself.** `mcpman serve` exposes mcpman over stdio for AI agents.
@@ -117,7 +117,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `upgrade` | Upgrade mcpman to the latest version (`--check`, `--json`) |
 | `pin` | Pin or unpin server versions individually or in batch (`--all`, `--list`, `--json`) |
 | `rollback` | Restore a previous lockfile snapshot (`--list`, `--to <n>`, `--json`) |
-| `why` | Show why a server is installed (provenance, clients, profiles) |
+| `why` | Show why a server is installed (provenance, clients, profiles, Markdown/file export) |
 | `run` | Run an installed MCP server with vault secrets injected |
 | `logs` | Stream stdout/stderr from an MCP server |
 | `watch` | Watch a local MCP server for file changes and auto-restart |
