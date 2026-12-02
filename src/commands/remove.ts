@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { defineCommand } from "citty";
 import pc from "picocolors";
@@ -18,6 +20,15 @@ export interface RemoveReportJson {
   errors: string[];
 }
 
+export interface RemoveSummary {
+  server: string;
+  found: boolean;
+  targetCount: number;
+  removedCount: number;
+  errorCount: number;
+  status: "removed" | "partial" | "not_found" | "failed";
+}
+
 export function buildRemoveReportJson(opts: {
   server: string;
   found: boolean;
@@ -32,6 +43,120 @@ export function buildRemoveReportJson(opts: {
     removedFrom: [...opts.removedFrom],
     errors: [...opts.errors],
   };
+}
+
+/**
+ * Computes machine-readable removal status counts and terminal classification.
+ */
+export function summarizeRemoveReport(report: RemoveReportJson): RemoveSummary {
+  let status: RemoveSummary["status"] = "failed";
+  if (!report.found) {
+    status = "not_found";
+  } else if (report.errors.length === 0 && report.removedFrom.length > 0) {
+    status = "removed";
+  } else if (report.removedFrom.length > 0 && report.errors.length > 0) {
+    status = "partial";
+  }
+
+  return {
+    server: report.server,
+    found: report.found,
+    targetCount: report.targetClients.length,
+    removedCount: report.removedFrom.length,
+    errorCount: report.errors.length,
+    status,
+  };
+}
+
+function escapeMarkdownCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\n", " ");
+}
+
+/**
+ * Formats an MCP server removal result as a GitHub-Flavored Markdown report.
+ */
+export function formatRemoveMarkdown(
+  report: RemoveReportJson,
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const summary = summarizeRemoveReport(report);
+  const lines: string[] = [
+    "## mcpman Remove Report",
+    "",
+    `- **Server:** \`${escapeMarkdownCell(report.server)}\``,
+    `- **Status:** \`${summary.status}\``,
+    `- **Found:** \`${report.found}\``,
+    `- **Removed Clients:** \`${summary.removedCount}/${summary.targetCount}\``,
+    `- **Errors:** \`${summary.errorCount}\``,
+    "",
+  ];
+  if (options.summaryOnly) {
+    return lines.join("\n");
+  }
+
+  if (report.targetClients.length > 0) {
+    lines.push("| Client | Status | Details |");
+    lines.push("|---|---|---|");
+    const removedSet = new Set(report.removedFrom);
+    for (const client of report.targetClients) {
+      const ok = removedSet.has(client);
+      const displayName = clientDisplayName(client as ClientType).toLowerCase();
+      const matchedErr = report.errors.find((e) => {
+        const lower = e.toLowerCase();
+        return lower.includes(client.toLowerCase()) || lower.includes(displayName);
+      });
+      const clientErr = ok
+        ? "Removed cleanly"
+        : escapeMarkdownCell(
+            matchedErr ?? (report.errors.length === 1 ? (report.errors[0] ?? "Failed") : "Failed"),
+          );
+      lines.push(
+        `| \`${escapeMarkdownCell(client)}\` | \`${ok ? "removed" : "failed"}\` | ${clientErr} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  if (report.errors.length > 0 && report.targetClients.length === 0) {
+    lines.push("### Errors", "");
+    for (const err of report.errors) {
+      lines.push(`- ${escapeMarkdownCell(err)}`);
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n");
+}
+
+export function writeRemoveOutput(outputPath: string, content: string): void {
+  mkdirSync(dirname(resolve(outputPath)), { recursive: true });
+  writeFileSync(outputPath, `${content}\n`, "utf-8");
+}
+
+function formatRemoveSummaryLine(report: RemoveReportJson): string {
+  const summary = summarizeRemoveReport(report);
+  return `Summary: server=${report.server}, status=${summary.status}, removed=${summary.removedCount}/${summary.targetCount}, errors=${summary.errorCount}`;
+}
+
+function emitRemoveReport(
+  report: RemoveReportJson,
+  opts: { asJson: boolean; asMarkdown: boolean; summaryOnly: boolean; outputPath?: string },
+): void {
+  let payload: string;
+  if (opts.asJson) {
+    payload = JSON.stringify(opts.summaryOnly ? summarizeRemoveReport(report) : report, null, 2);
+  } else if (opts.asMarkdown || (opts.outputPath && !opts.summaryOnly)) {
+    payload = formatRemoveMarkdown(report, { summaryOnly: opts.summaryOnly });
+  } else {
+    payload = formatRemoveSummaryLine(report);
+  }
+
+  if (opts.outputPath) {
+    writeRemoveOutput(opts.outputPath, payload);
+    console.log(pc.green(`✓ Remove report written to ${opts.outputPath}`));
+  } else {
+    console.log(payload);
+  }
 }
 
 export default defineCommand({
@@ -64,10 +189,37 @@ export default defineCommand({
       description: "Output removal summary as JSON",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output Markdown removal report",
+      default: false,
+    },
+    output: {
+      type: "string",
+      description: "Write --json, --markdown, or summary report to file",
+      alias: "o",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only summary counts",
+      default: false,
+    },
   },
   async run({ args }) {
     const asJson = Boolean(args.json);
-    if (!asJson) {
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath = (args.output as string | undefined)?.trim();
+
+    if (asJson && asMarkdown) {
+      console.error(pc.red("Options --json and --markdown cannot be used together."));
+      process.exit(1);
+    }
+
+    const machineOutput = asJson || asMarkdown || summaryOnly || Boolean(outputPath);
+    if (!machineOutput) {
       p.intro(pc.bold("mcpman remove"));
     }
 
@@ -76,19 +228,16 @@ export default defineCommand({
     const match = servers.find((s) => s.name === serverName);
 
     if (!match) {
-      if (asJson) {
-        console.log(
-          JSON.stringify(
-            buildRemoveReportJson({
-              server: serverName,
-              found: false,
-              targetClients: [],
-              removedFrom: [],
-              errors: [`Server "${serverName}" is not installed.`],
-            }),
-            null,
-            2,
-          ),
+      if (machineOutput) {
+        emitRemoveReport(
+          buildRemoveReportJson({
+            server: serverName,
+            found: false,
+            targetClients: [],
+            removedFrom: [],
+            errors: [`Server "${serverName}" is not installed.`],
+          }),
+          { asJson, asMarkdown, summaryOnly, outputPath },
         );
         process.exit(1);
       }
@@ -111,19 +260,16 @@ export default defineCommand({
       targetClients = match.clients;
     } else if (args.client) {
       if (!match.clients.includes(args.client as ClientType)) {
-        if (asJson) {
-          console.log(
-            JSON.stringify(
-              buildRemoveReportJson({
-                server: serverName,
-                found: true,
-                targetClients: [],
-                removedFrom: [],
-                errors: [`Server "${serverName}" is not installed in client "${args.client}".`],
-              }),
-              null,
-              2,
-            ),
+        if (machineOutput) {
+          emitRemoveReport(
+            buildRemoveReportJson({
+              server: serverName,
+              found: true,
+              targetClients: [],
+              removedFrom: [],
+              errors: [`Server "${serverName}" is not installed in client "${args.client}".`],
+            }),
+            { asJson, asMarkdown, summaryOnly, outputPath },
           );
           process.exit(1);
         }
@@ -135,19 +281,18 @@ export default defineCommand({
     } else if (match.clients.length === 1) {
       targetClients = match.clients;
     } else {
-      if (asJson) {
-        console.log(
-          JSON.stringify(
-            buildRemoveReportJson({
-              server: serverName,
-              found: true,
-              targetClients: [],
-              removedFrom: [],
-              errors: ["Ambiguous target: pass --all or --client <name> when using --json."],
-            }),
-            null,
-            2,
-          ),
+      if (machineOutput) {
+        emitRemoveReport(
+          buildRemoveReportJson({
+            server: serverName,
+            found: true,
+            targetClients: [],
+            removedFrom: [],
+            errors: [
+              "Ambiguous target: pass --all or --client <name> when using non-interactive report flags.",
+            ],
+          }),
+          { asJson, asMarkdown, summaryOnly, outputPath },
         );
         process.exit(1);
       }
@@ -168,8 +313,8 @@ export default defineCommand({
       targetClients = selected as ClientType[];
     }
 
-    // Confirm unless --yes or --json
-    if (!args.yes && !asJson) {
+    // Confirm unless --yes or non-interactive report mode
+    if (!args.yes && !machineOutput) {
       const clientNames = targetClients.map(clientDisplayName).join(", ");
       const confirmed = await p.confirm({
         message: `Remove ${pc.cyan(serverName)} from ${pc.yellow(clientNames)}?`,
@@ -195,7 +340,7 @@ export default defineCommand({
       try {
         await handler.removeServer(serverName);
         removedFrom.push(clientType);
-        if (!asJson) {
+        if (!machineOutput) {
           p.log.success(`Removed from ${clientDisplayName(clientType)}`);
         }
       } catch (err) {
@@ -204,19 +349,16 @@ export default defineCommand({
       }
     }
 
-    if (asJson) {
-      console.log(
-        JSON.stringify(
-          buildRemoveReportJson({
-            server: serverName,
-            found: true,
-            targetClients,
-            removedFrom,
-            errors,
-          }),
-          null,
-          2,
-        ),
+    if (machineOutput) {
+      emitRemoveReport(
+        buildRemoveReportJson({
+          server: serverName,
+          found: true,
+          targetClients,
+          removedFrom,
+          errors,
+        }),
+        { asJson, asMarkdown, summaryOnly, outputPath },
       );
       if (errors.length > 0) {
         process.exit(1);

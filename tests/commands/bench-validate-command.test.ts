@@ -15,8 +15,8 @@ import {
 import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
-  it("reports v2.56.0 version and builds UpgradeReportJson cleanly", () => {
-    expect(APP_VERSION).toBe("2.56.0");
+  it("reports v2.57.0 version and builds UpgradeReportJson cleanly", () => {
+    expect(APP_VERSION).toBe("2.57.0");
     expect(buildUpgradeReportJson("2.30.0", "2.30.0", true, false)).toEqual({
       currentVersion: "2.30.0",
       latestVersion: "2.30.0",
@@ -24,9 +24,9 @@ describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
       checkOnly: true,
       upgraded: false,
     });
-    expect(buildUpgradeReportJson("2.30.0", "2.56.0", false, true)).toEqual({
+    expect(buildUpgradeReportJson("2.30.0", "2.57.0", false, true)).toEqual({
       currentVersion: "2.30.0",
-      latestVersion: "2.56.0",
+      latestVersion: "2.57.0",
       updateAvailable: true,
       checkOnly: false,
       upgraded: true,
