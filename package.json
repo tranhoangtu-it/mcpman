@@ -1,6 +1,6 @@
 {
   "name": "mcpman",
-  "version": "2.58.0",
+  "version": "2.59.0",
   "description": "The package manager for MCP servers",
   "type": "module",
   "bin": {

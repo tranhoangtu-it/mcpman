@@ -1,9 +1,18 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { filterVulnerableReports } from "../../src/commands/audit.js";
-import { parseOptionalPositiveMs, shouldFailBenchSlo } from "../../src/commands/bench.js";
+import benchCommand, {
+  type BenchReport,
+  formatBenchMarkdown,
+  parseOptionalPositiveMs,
+  shouldFailBenchSlo,
+  summarizeBenchResult,
+  writeBenchOutput,
+} from "../../src/commands/bench.js";
+import * as benchService from "../../src/core/bench-service.js";
+import * as lockfile from "../../src/core/lockfile.js";
 import { filterUpdateEntries, shouldFailUpdateCheck } from "../../src/commands/update.js";
 import { buildUpgradeReportJson } from "../../src/commands/upgrade.js";
 import {
@@ -15,8 +24,12 @@ import {
 import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
-  it("reports v2.58.0 version and builds UpgradeReportJson cleanly", () => {
-    expect(APP_VERSION).toBe("2.58.0");
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reports v2.59.0 version and builds UpgradeReportJson cleanly", () => {
+    expect(APP_VERSION).toBe("2.59.0");
     expect(buildUpgradeReportJson("2.30.0", "2.30.0", true, false)).toEqual({
       currentVersion: "2.30.0",
       latestVersion: "2.30.0",
@@ -24,9 +37,9 @@ describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
       checkOnly: true,
       upgraded: false,
     });
-    expect(buildUpgradeReportJson("2.30.0", "2.58.0", false, true)).toEqual({
+    expect(buildUpgradeReportJson("2.30.0", "2.59.0", false, true)).toEqual({
       currentVersion: "2.30.0",
-      latestVersion: "2.58.0",
+      latestVersion: "2.59.0",
       updateAvailable: true,
       checkOnly: false,
       upgraded: true,
@@ -160,6 +173,233 @@ describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
       const written = readFileSync(outPath, "utf-8");
       expect(written).toContain("## mcpman Validation Report");
       expect(written.endsWith("\n")).toBe(true);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("summarizeBenchResult handles mixed healthy, failed, SLO breaches, and all-failed edge case", () => {
+    const mixedReport: BenchReport = {
+      runs: 5,
+      timeoutMs: 10000,
+      maxP95Ms: 120,
+      results: [
+        { server: "fast-srv", runs: 5, minMs: 10, maxMs: 90, avgMs: 42, p50Ms: 38, p95Ms: 85 },
+        { server: "slow-srv", runs: 5, minMs: 40, maxMs: 260, avgMs: 110, p50Ms: 95, p95Ms: 240 },
+        {
+          server: "broken-srv",
+          runs: 5,
+          minMs: 0,
+          maxMs: 0,
+          avgMs: 0,
+          p50Ms: 0,
+          p95Ms: 0,
+          error: "spawn ENOENT",
+        },
+      ],
+    };
+
+    expect(summarizeBenchResult(mixedReport)).toEqual({
+      totalServers: 3,
+      okServers: 2,
+      failedServers: 1,
+      sloTargetMs: 120,
+      sloBreaches: 1,
+      fastestServer: "fast-srv",
+      fastestP50Ms: 38,
+      slowestServer: "slow-srv",
+      slowestP95Ms: 240,
+    });
+
+    const allFailed: BenchReport = {
+      results: [
+        {
+          server: "dead-1",
+          runs: 2,
+          minMs: 0,
+          maxMs: 0,
+          avgMs: 0,
+          p50Ms: 0,
+          p95Ms: 0,
+          error: "timeout",
+        },
+      ],
+    };
+
+    expect(summarizeBenchResult(allFailed)).toEqual({
+      totalServers: 1,
+      okServers: 0,
+      failedServers: 1,
+      sloTargetMs: null,
+      sloBreaches: 0,
+      fastestServer: null,
+      fastestP50Ms: null,
+      slowestServer: null,
+      slowestP95Ms: null,
+    });
+  });
+
+  it("formatBenchMarkdown and writeBenchOutput render full/summary reports and normalize LF output", () => {
+    const report: BenchReport = {
+      runs: 3,
+      timeoutMs: 5000,
+      maxP95Ms: 100,
+      results: [
+        { server: "alpha|mcp", runs: 3, minMs: 12, maxMs: 40, avgMs: 25, p50Ms: 20, p95Ms: 39 },
+        {
+          server: "beta\nmcp",
+          runs: 3,
+          minMs: 80,
+          maxMs: 190,
+          avgMs: 125,
+          p50Ms: 110,
+          p95Ms: 185,
+        },
+        {
+          server: "down-mcp",
+          runs: 3,
+          minMs: 0,
+          maxMs: 0,
+          avgMs: 0,
+          p50Ms: 0,
+          p95Ms: 0,
+          error: "exit|1\ncrash",
+        },
+      ],
+    };
+
+    const fullMd = formatBenchMarkdown(report);
+    expect(fullMd).toContain("# MCP Benchmark Report");
+    expect(fullMd).toContain("- Total servers: 3");
+    expect(fullMd).toContain("- SLO breaches: 1");
+    expect(fullMd).toContain("SLO Breach Summary");
+    expect(fullMd).toContain("| alpha\\|mcp | ok | 3 | 12 | 25 | 20 | 39 | 40 | pass | none |");
+    expect(fullMd).toContain("| beta mcp | ok | 3 | 80 | 125 | 110 | 185 | 190 | breach | none |");
+    expect(fullMd).toContain("| down-mcp | fail | 3 | — | — | — | — | — | fail | exit\\|1 crash |");
+
+    const summaryOnlyMd = formatBenchMarkdown(report, { summaryOnly: true });
+    expect(summaryOnlyMd).toContain("# MCP Benchmark Report");
+    expect(summaryOnlyMd).toContain("SLO Breach Summary");
+    expect(summaryOnlyMd).not.toContain("| Server |");
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "mcpman-bench-md-"));
+    try {
+      const outPath = join(tmpDir, "nested", "reports", "bench-report.md");
+      const resolved = writeBenchOutput(outPath, `${fullMd.replaceAll("\n", "\r\n")}`);
+      expect(existsSync(resolved)).toBe(true);
+      const saved = readFileSync(resolved, "utf8");
+      expect(saved.includes("\r\n")).toBe(false);
+      expect(saved.endsWith("\n")).toBe(true);
+      expect(saved).toContain("# MCP Benchmark Report");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("benchCommand supports --markdown, --summary-only, --output, --json, SLO breaches, and rejects --json + --markdown", async () => {
+    expect(benchCommand.args?.markdown?.type).toBe("boolean");
+    expect(benchCommand.args?.output?.alias).toBe("o");
+    expect(benchCommand.args?.["summary-only"]?.type).toBe("boolean");
+
+    vi.spyOn(lockfile, "readLockfile").mockReturnValue({
+      lockfileVersion: 1,
+      servers: {
+        demo: {
+          version: "1.0.0",
+          source: "npm",
+          command: "node",
+          args: ["server.js"],
+          envVars: [],
+          installedAt: "2026-12-01T00:00:00.000Z",
+          clients: [],
+        },
+      },
+    } as never);
+    vi.spyOn(benchService, "benchServer").mockResolvedValue({
+      runs: 3,
+      min: 15,
+      max: 140,
+      avg: 55,
+      p50: 42,
+      p95: 135,
+      allTimes: [15, 42, 135],
+    });
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "mcpman-bench-cli-"));
+    try {
+      const logs: string[] = [];
+      vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+        logs.push(args.map(String).join(" "));
+      });
+
+      await benchCommand.run?.({
+        args: { server: "demo", runs: "3", timeout: "5000", markdown: true } as never,
+        rawArgs: [],
+        cmd: benchCommand,
+      });
+      expect(logs.join("\n")).toContain("# MCP Benchmark Report");
+      expect(logs.join("\n")).toContain("| demo | ok | 3 | 15 | 55 | 42 | 135 | 140 | — | none |");
+
+      logs.length = 0;
+      const mdOut = join(tmpDir, "out", "bench-summary.md");
+      await benchCommand.run?.({
+        args: {
+          server: "demo",
+          runs: "3",
+          timeout: "5000",
+          markdown: true,
+          "summary-only": true,
+          output: mdOut,
+        } as never,
+        rawArgs: [],
+        cmd: benchCommand,
+      });
+      const writtenMd = readFileSync(mdOut, "utf8");
+      expect(writtenMd).toContain("- Fastest server (p50): demo (42ms)");
+      expect(writtenMd).not.toContain("| Server |");
+
+      logs.length = 0;
+      await benchCommand.run?.({
+        args: { server: "demo", runs: "3", timeout: "5000", json: true } as never,
+        rawArgs: [],
+        cmd: benchCommand,
+      });
+      const jsonParsed = JSON.parse(logs.join("\n"));
+      expect(jsonParsed.server).toBe("demo");
+      expect(jsonParsed.p50).toBe(42);
+      expect(jsonParsed.p95).toBe(135);
+      expect(jsonParsed.summary.fastestServer).toBe("demo");
+
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+        throw new Error("EXIT_1");
+      }) as never);
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await expect(
+        benchCommand.run?.({
+          args: { server: "demo", json: true, markdown: true } as never,
+          rawArgs: [],
+          cmd: benchCommand,
+        }),
+      ).rejects.toThrow("EXIT_1");
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(errSpy).toHaveBeenCalled();
+
+      exitSpy.mockClear();
+      await expect(
+        benchCommand.run?.({
+          args: {
+            server: "demo",
+            runs: "3",
+            timeout: "5000",
+            "max-p95": "100",
+            markdown: true,
+          } as never,
+          rawArgs: [],
+          cmd: benchCommand,
+        }),
+      ).rejects.toThrow("EXIT_1");
+      expect(exitSpy).toHaveBeenCalledWith(1);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
