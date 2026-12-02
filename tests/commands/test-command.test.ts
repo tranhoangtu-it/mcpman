@@ -4,7 +4,10 @@
  * Mocks lockfile, vault-service, and mcp-tester.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LockfileData } from "../../src/core/lockfile.js";
 import type { McpTestResult } from "../../src/core/mcp-tester.js";
 
@@ -31,6 +34,7 @@ vi.mock("../../src/core/vault-service.js", () => ({
 
 vi.mock("../../src/core/mcp-tester.js", () => ({
   testMcpServer: vi.fn(),
+  testRemoteMcpServer: vi.fn(),
 }));
 
 // ── Mock server-resolver (parseEnvFlags) ──────────────────────────────────────
@@ -40,8 +44,16 @@ vi.mock("../../src/core/server-resolver.js", () => ({
   detectSource: vi.fn(),
 }));
 
+import {
+  type ServerTestEntry,
+  filterTestServerNames,
+  formatTestJson,
+  formatTestMarkdown,
+  summarizeTestResults,
+} from "../../src/commands/test-command.js";
 import { readLockfile } from "../../src/core/lockfile.js";
-import { testMcpServer } from "../../src/core/mcp-tester.js";
+import { testMcpServer, testRemoteMcpServer } from "../../src/core/mcp-tester.js";
+import { APP_VERSION } from "../../src/utils/constants.js";
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -80,13 +92,22 @@ function makeTestResult(overrides: Partial<McpTestResult> = {}): McpTestResult {
 async function runTestCommand(
   serverArg?: string,
   allFlag = false,
+  extraArgs: Record<string, unknown> = {},
 ): Promise<void> {
   const mod = await import("../../src/commands/test-command.js");
   const cmd = mod.default as unknown as {
     run: (ctx: { args: Record<string, unknown> }) => Promise<void>;
   };
-  await cmd.run({ args: { server: serverArg, all: allFlag } });
+  await cmd.run({ args: { server: serverArg, all: allFlag, ...extraArgs } });
 }
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 // ── Setup ──────────────────────────────────────────────────────────────────────
 
@@ -252,5 +273,169 @@ describe("test command — --all flag", () => {
     await expect(runTestCommand(undefined, true)).rejects.toThrow("process.exit(1)");
 
     logSpy.mockRestore();
+  });
+
+  it("filters servers cleanly with --exclude", async () => {
+    (readLockfile as ReturnType<typeof vi.fn>).mockReturnValue(
+      makeLockfile({
+        "server-a": makeLockEntry(),
+        "server-b": makeLockEntry(),
+        "server-c": makeLockEntry(),
+      }),
+    );
+    (testMcpServer as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeTestResult({ serverName: "server-b", passed: true }),
+    );
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await runTestCommand(undefined, true, { exclude: "server-a, server-c" });
+
+    expect(testMcpServer).toHaveBeenCalledTimes(1);
+    expect(testMcpServer).toHaveBeenCalledWith("server-b", "npx", ["-y", "my-server"], {});
+
+    logSpy.mockRestore();
+  });
+
+  it("returns cleanly when --exclude skips all servers", async () => {
+    (readLockfile as ReturnType<typeof vi.fn>).mockReturnValue(
+      makeLockfile({ "only-server": makeLockEntry() }),
+    );
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await runTestCommand(undefined, true, { exclude: "only-server" });
+
+    expect(testMcpServer).not.toHaveBeenCalled();
+    expect(logSpy.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(
+      /No matching servers/i,
+    );
+
+    logSpy.mockRestore();
+  });
+});
+
+// ── Structured reporting helpers & flags ───────────────────────────────────────
+
+describe("test command — JSON, Markdown, and --output reporting", () => {
+  it("filterTestServerNames and summarizeTestResults count passed, failed, and notInstalled", () => {
+    expect(filterTestServerNames(["a", "b", "c"], "a, c")).toEqual(["b"]);
+
+    const entries: ServerTestEntry[] = [
+      { ...makeTestResult({ serverName: "ok-srv", passed: true }), transport: "stdio" },
+      {
+        ...makeTestResult({ serverName: "bad-srv", passed: false, error: "timeout" }),
+        transport: "sse",
+      },
+      {
+        serverName: "missing-srv",
+        passed: false,
+        initializeOk: false,
+        toolsListOk: false,
+        tools: [],
+        responseTimeMs: 0,
+        transport: "unknown",
+        notInstalled: true,
+        error: "not installed",
+      },
+    ];
+
+    expect(summarizeTestResults(entries)).toEqual({
+      total: 3,
+      passed: 1,
+      failed: 1,
+      notInstalled: 1,
+    });
+  });
+
+  it("formatTestJson and formatTestMarkdown honor summaryOnly and escape pipe cells", () => {
+    const entries: ServerTestEntry[] = [
+      {
+        ...makeTestResult({ serverName: "alpha", tools: ["search", "fetch"] }),
+        transport: "stdio",
+      },
+      {
+        ...makeTestResult({
+          serverName: "beta|edge",
+          passed: false,
+          initializeOk: true,
+          toolsListOk: false,
+          error: "bad | pipe\nnewline",
+        }),
+        transport: "http",
+      },
+    ];
+
+    const fullJson = JSON.parse(formatTestJson(entries));
+    expect(fullJson.version).toBe(APP_VERSION);
+    expect(fullJson.summary).toEqual({ total: 2, passed: 1, failed: 1, notInstalled: 0 });
+    expect(fullJson.servers).toHaveLength(2);
+
+    const summaryJson = JSON.parse(formatTestJson(entries, { summaryOnly: true }));
+    expect(summaryJson.servers).toBeUndefined();
+    expect(summaryJson.summary.passed).toBe(1);
+
+    const fullMd = formatTestMarkdown(entries);
+    expect(fullMd).toContain("# MCP Connectivity Test Report");
+    expect(fullMd).toContain("| beta\\|edge | http | failed | ok | fail | 0 | 42 | bad \\| pipe newline |");
+
+    const summaryMd = formatTestMarkdown(entries, { summaryOnly: true });
+    expect(summaryMd).toContain("- Passed: 1");
+    expect(summaryMd).not.toContain("| Server | Transport |");
+    expect(formatTestMarkdown([])).toContain("_No servers tested._");
+  });
+
+  it("exits code 1 when both --json and --markdown are specified", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(
+      runTestCommand("my-server", false, { json: true, markdown: true }),
+    ).rejects.toThrow("process.exit(1)");
+
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(
+      /cannot be used together/i,
+    );
+    errorSpy.mockRestore();
+  });
+
+  it("emits JSON to stdout and writes Markdown report via --output without failing", async () => {
+    (readLockfile as ReturnType<typeof vi.fn>).mockReturnValue(
+      makeLockfile({
+        "stdio-srv": makeLockEntry(),
+        "remote-srv": makeLockEntry({ transport: "sse", url: "https://mcp.example.com/sse" }),
+      }),
+    );
+    (testMcpServer as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeTestResult({ serverName: "stdio-srv", passed: true, tools: ["ping"] }),
+    );
+    (testRemoteMcpServer as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeTestResult({ serverName: "remote-srv", passed: true, tools: ["remote_tool"] }),
+    );
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    await runTestCommand(undefined, true, { json: true });
+    const jsonOut = JSON.parse(String(logSpy.mock.calls[0][0]));
+    expect(jsonOut.version).toBe(APP_VERSION);
+    expect(jsonOut.summary).toEqual({ total: 2, passed: 2, failed: 0, notInstalled: 0 });
+    expect(jsonOut.servers.map((s: ServerTestEntry) => s.transport)).toEqual(["stdio", "sse"]);
+    logSpy.mockRestore();
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcpman-test-report-"));
+    tempDirs.push(dir);
+    const outFile = path.join(dir, "nested", "test-report.md");
+
+    const fileLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    await runTestCommand(undefined, true, {
+      markdown: true,
+      "summary-only": true,
+      output: outFile,
+    });
+    fileLogSpy.mockRestore();
+
+    const written = fs.readFileSync(outFile, "utf8");
+    expect(written).toContain("# MCP Connectivity Test Report");
+    expect(written).toContain("- Passed: 2");
+    expect(written).not.toContain("| Server | Transport |");
+    expect(written.includes("\r\n")).toBe(false);
   });
 });

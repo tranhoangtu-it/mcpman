@@ -28,8 +28,8 @@ describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
     vi.restoreAllMocks();
   });
 
-  it("reports v2.59.0 version and builds UpgradeReportJson cleanly", () => {
-    expect(APP_VERSION).toBe("2.59.0");
+  it("reports v2.60.0 version and builds UpgradeReportJson cleanly", () => {
+    expect(APP_VERSION).toBe("2.60.0");
     expect(buildUpgradeReportJson("2.30.0", "2.30.0", true, false)).toEqual({
       currentVersion: "2.30.0",
       latestVersion: "2.30.0",
@@ -37,9 +37,9 @@ describe("bench SLO helpers, upgrade JSON, and validate filters", () => {
       checkOnly: true,
       upgraded: false,
     });
-    expect(buildUpgradeReportJson("2.30.0", "2.59.0", false, true)).toEqual({
+    expect(buildUpgradeReportJson("2.30.0", "2.60.0", false, true)).toEqual({
       currentVersion: "2.30.0",
-      latestVersion: "2.59.0",
+      latestVersion: "2.60.0",
       updateAvailable: true,
       checkOnly: false,
       upgraded: true,
