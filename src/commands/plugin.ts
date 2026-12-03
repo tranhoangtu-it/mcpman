@@ -4,6 +4,8 @@
  * Manages mcpman plugin packages for custom registries.
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { defineCommand } from "citty";
 import { createSpinner } from "nanospinner";
 import pc from "picocolors";
@@ -94,6 +96,20 @@ export interface PluginListEntry {
   prefix: string | null;
 }
 
+export interface PluginListSummaryStats {
+  total: number;
+  loaded: number;
+  failed: number;
+  uniquePrefixes: number;
+  excluded: number;
+}
+
+export interface PluginListJsonPayload {
+  count: number;
+  summary: PluginListSummaryStats;
+  plugins?: PluginListEntry[];
+}
+
 export function buildPluginListJson(entries: PluginListEntry[]): {
   count: number;
   plugins: PluginListEntry[];
@@ -104,26 +120,193 @@ export function buildPluginListJson(entries: PluginListEntry[]): {
   };
 }
 
-const listCommand = defineCommand({
+export function parsePluginExcludes(raw: string | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!raw) return out;
+  for (const part of raw.split(",")) {
+    const clean = part.trim().toLowerCase();
+    if (clean) out.add(clean);
+  }
+  return out;
+}
+
+export function filterPluginList(
+  entries: PluginListEntry[],
+  excludes: Set<string>,
+): PluginListEntry[] {
+  if (excludes.size === 0) return entries.map((e) => ({ ...e }));
+  return entries
+    .filter((entry) => {
+      const pkg = entry.package.trim().toLowerCase();
+      const name = entry.name?.trim().toLowerCase() ?? "";
+      const prefix = entry.prefix?.trim().toLowerCase() ?? "";
+      return (
+        !excludes.has(pkg) && (!name || !excludes.has(name)) && (!prefix || !excludes.has(prefix))
+      );
+    })
+    .map((e) => ({ ...e }));
+}
+
+export function summarizePluginList(
+  entries: PluginListEntry[],
+  excludedCount = 0,
+): PluginListSummaryStats {
+  const loaded = entries.filter((e) => e.loaded).length;
+  const failed = entries.length - loaded;
+  const uniquePrefixes = new Set(entries.map((e) => e.prefix?.trim().toLowerCase()).filter(Boolean))
+    .size;
+  return {
+    total: entries.length,
+    loaded,
+    failed,
+    uniquePrefixes,
+    excluded: excludedCount,
+  };
+}
+
+export function buildPluginListPayload(
+  entries: PluginListEntry[],
+  options: { summaryOnly?: boolean; excluded?: number } = {},
+): PluginListJsonPayload {
+  const summary = summarizePluginList(entries, options.excluded ?? 0);
+  if (options.summaryOnly) {
+    return {
+      count: entries.length,
+      summary,
+    };
+  }
+  return {
+    count: entries.length,
+    summary,
+    plugins: entries.map((e) => ({ ...e })),
+  };
+}
+
+function escapePluginMdCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+}
+
+export function formatPluginListMarkdown(
+  entries: PluginListEntry[],
+  summary: PluginListSummaryStats,
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const lines = [
+    "## MCPMan Installed Plugins",
+    "",
+    `- **Total:** \`${summary.total}\` | **Loaded:** \`${summary.loaded}\` | **Failed:** \`${summary.failed}\` | **Prefixes:** \`${summary.uniquePrefixes}\`${summary.excluded > 0 ? ` | **Excluded:** \`${summary.excluded}\`` : ""}`,
+  ];
+
+  if (!options.summaryOnly && entries.length > 0) {
+    lines.push("");
+    lines.push("| Package | Status | Name | Prefix |");
+    lines.push("| --- | --- | --- | --- |");
+    for (const entry of entries) {
+      const status = entry.loaded ? "loaded" : "failed";
+      const name = entry.name ?? "-";
+      const prefix = entry.prefix ?? "-";
+      lines.push(
+        `| \`${escapePluginMdCell(entry.package)}\` | \`${status}\` | \`${escapePluginMdCell(name)}\` | \`${escapePluginMdCell(prefix)}\` |`,
+      );
+    }
+  }
+
+  return lines.join("\n");
+}
+
+export function writePluginReportFile(filePath: string, content: string): string {
+  const resolved = path.resolve(filePath);
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  fs.writeFileSync(resolved, content.endsWith("\n") ? content : `${content}\n`, "utf-8");
+  return resolved;
+}
+
+export const pluginListCommand = defineCommand({
   meta: { name: "list", description: "List installed plugins" },
   args: {
+    exclude: {
+      type: "string",
+      description: "Comma-separated plugin packages, names, or prefixes to exclude",
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Emit only aggregate summary counts",
+      default: false,
+    },
     json: { type: "boolean", description: "Output as JSON", default: false },
+    markdown: {
+      type: "boolean",
+      description: "Output as GitHub-Flavored Markdown",
+      default: false,
+    },
+    output: {
+      type: "string",
+      alias: "o",
+      description: "Write report to file path",
+    },
   },
   run({ args }) {
-    const packages = listPluginPackages();
+    if (args.json && args.markdown) {
+      console.error(`${pc.red("✗")} Cannot combine --json and --markdown. Choose one format.`);
+      process.exit(1);
+    }
 
-    if (args.json) {
-      const entries: PluginListEntry[] = packages.map((pkg) => {
-        const loaded = loadPlugin(pkg);
-        return loaded
-          ? { package: pkg, loaded: true, name: loaded.name, prefix: loaded.prefix }
-          : { package: pkg, loaded: false, name: null, prefix: null };
+    const packages = listPluginPackages();
+    const allEntries: PluginListEntry[] = packages.map((pkg) => {
+      const loaded = loadPlugin(pkg);
+      return loaded
+        ? { package: pkg, loaded: true, name: loaded.name, prefix: loaded.prefix }
+        : { package: pkg, loaded: false, name: null, prefix: null };
+    });
+
+    const excludes = parsePluginExcludes(args.exclude);
+    const filtered = filterPluginList(allEntries, excludes);
+    const excludedCount = allEntries.length - filtered.length;
+    const summary = summarizePluginList(filtered, excludedCount);
+
+    if (args.markdown) {
+      const md = formatPluginListMarkdown(filtered, summary, {
+        summaryOnly: Boolean(args["summary-only"]),
       });
-      console.log(JSON.stringify(buildPluginListJson(entries), null, 2));
+      if (args.output) {
+        const written = writePluginReportFile(args.output, md);
+        console.log(`${pc.green("✓")} Wrote plugin report to ${written}`);
+      } else {
+        console.log(md);
+      }
       return;
     }
 
-    if (packages.length === 0) {
+    if (args.json) {
+      const payload =
+        args["summary-only"] || excludes.size > 0
+          ? buildPluginListPayload(filtered, {
+              summaryOnly: Boolean(args["summary-only"]),
+              excluded: excludedCount,
+            })
+          : buildPluginListJson(filtered);
+      const serialized = JSON.stringify(payload, null, 2);
+      if (args.output) {
+        const written = writePluginReportFile(args.output, serialized);
+        console.log(`${pc.green("✓")} Wrote plugin report to ${written}`);
+      } else {
+        console.log(serialized);
+      }
+      return;
+    }
+
+    if (args["summary-only"]) {
+      const text = `Plugins: ${summary.total} total | ${summary.loaded} loaded | ${summary.failed} failed | ${summary.uniquePrefixes} prefixes`;
+      if (args.output) {
+        const written = writePluginReportFile(args.output, text);
+        console.log(`${pc.green("✓")} Wrote plugin report to ${written}`);
+      } else {
+        console.log(text);
+      }
+      return;
+    }
+
+    if (filtered.length === 0) {
       console.log(pc.dim("No plugins installed. Use `mcpman plugin add <package>`."));
       return;
     }
@@ -132,21 +315,24 @@ const listCommand = defineCommand({
     console.log(pc.bold("Installed plugins:"));
     console.log("");
 
-    for (const pkg of packages) {
-      const loaded = loadPlugin(pkg);
-      if (loaded) {
+    for (const entry of filtered) {
+      if (entry.loaded) {
         console.log(
-          `  ${pc.green("●")} ${pc.bold(loaded.name)}  prefix: ${pc.cyan(loaded.prefix)}  pkg: ${pc.dim(pkg)}`,
+          `  ${pc.green("●")} ${pc.bold(entry.name)}  prefix: ${pc.cyan(entry.prefix)}  pkg: ${pc.dim(entry.package)}`,
         );
       } else {
-        console.log(`  ${pc.yellow("●")} ${pc.dim(pkg)}  ${pc.yellow("(failed to load)")}`);
+        console.log(
+          `  ${pc.yellow("●")} ${pc.dim(entry.package)}  ${pc.yellow("(failed to load)")}`,
+        );
       }
     }
 
     console.log("");
-    console.log(pc.dim(`  ${packages.length} plugin${packages.length !== 1 ? "s" : ""} installed`));
+    console.log(pc.dim(`  ${filtered.length} plugin${filtered.length !== 1 ? "s" : ""} installed`));
   },
 });
+
+const listCommand = pluginListCommand;
 
 // ── Main command ───────────────────────────────────────────────────────────
 

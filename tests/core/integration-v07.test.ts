@@ -33,8 +33,8 @@ afterEach(() => {
 // ── Version ────────────────────────────────────────────────────────────────────
 
 describe("version", () => {
-  it("APP_VERSION is 2.69.0", () => {
-    expect(APP_VERSION).toBe("2.69.0");
+  it("APP_VERSION is 2.70.0", () => {
+    expect(APP_VERSION).toBe("2.70.0");
   });
 });
 

@@ -20,7 +20,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("config & secrets JSON list builders (v2.25.0)", () => {
   it("builds sorted JSON report for CLI config keys", () => {
-    expect(APP_VERSION).toBe("2.69.0");
+    expect(APP_VERSION).toBe("2.70.0");
     expect(buildConfigListJson({})).toEqual({ count: 0, config: {} });
 
     const out = buildConfigListJson({
