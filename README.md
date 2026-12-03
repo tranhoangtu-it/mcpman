@@ -128,7 +128,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `env` | Manage per-server environment variables (`set`, `get`, `list [--json]`, `del`, `clear`) |
 | `config` | Manage mcpman CLI configuration (`set`, `get`, `list [--json]`, `reset`) |
 | `profiles` | Manage named server configuration profiles (`create`, `switch`, `list [--json]`, `delete`) |
-| `group` | Manage named server groups (`add`, `rm`, `list`, `delete`, `install`, `run`, `--json`) |
+| `group` | Manage named server groups (`add`, `rm`, `list`, `delete`, `install`, `run`, `--exclude`, `--json`, `--markdown`, `--summary-only`, `-o`) |
 | `template` | Manage install templates (`save`, `apply`, `list`, `delete`, `--json`) |
 | `alias` | Manage command aliases (`add`, `remove`, `list`, `--exclude`, `--json`, `--markdown`, `--summary-only`, `-o`) |
 | `team` | Manage shared MCP configurations for teams (`init`, `add`, `remove`, `sync`, `share`, `audit [--json]`, `list [--json]`) |

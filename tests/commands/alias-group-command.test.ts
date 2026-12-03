@@ -15,12 +15,20 @@ import aliasCommand, {
   summarizeAliasList,
   writeAliasReportFile,
 } from "../../src/commands/alias.js";
-import { buildGroupListJson } from "../../src/commands/group.js";
+import {
+  buildGroupListJson,
+  default as groupCommand,
+  filterGroupList,
+  formatGroupListMarkdown,
+  parseGroupExcludes,
+  summarizeGroupList,
+  writeGroupReportFile,
+} from "../../src/commands/group.js";
 import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("alias & group JSON list builders (v2.20.0)", () => {
   it("builds structured JSON report for aliases", () => {
-    expect(APP_VERSION).toBe("2.63.0");
+    expect(APP_VERSION).toBe("2.64.0");
     expect(buildAliasListJson([])).toEqual({ count: 0, aliases: [] });
     expect(
       buildAliasListJson([
@@ -85,6 +93,51 @@ describe("alias & group JSON list builders (v2.20.0)", () => {
     try {
       const target = join(tmpRoot, "nested", "aliases.md");
       const written = writeAliasReportFile(target, mdFull.trimEnd());
+      expect(readFileSync(written, "utf-8").endsWith("\n")).toBe(true);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("supports --exclude, --markdown, --summary-only, -o/--output & conflict guard on group list (v2.64.0)", () => {
+    const groups = [
+      { name: "core", servers: ["filesystem", "github"] },
+      { name: "db|ops", servers: ["postgres", "sqlite"] },
+      { name: "empty", servers: [] },
+    ];
+
+    expect(parseGroupExcludes(" CORE, sqlite , ")).toEqual(["core", "sqlite"]);
+    expect(filterGroupList(groups, "core, sqlite")).toEqual([groups[2]]);
+    expect(summarizeGroupList(groups)).toEqual({
+      total: 3,
+      totalServers: 4,
+      uniqueServers: 4,
+    });
+
+    const listSub = (groupCommand.subCommands as Record<string, { args?: Record<string, unknown> }>)
+      ?.list;
+    expect(listSub?.args?.exclude).toBeDefined();
+    expect(listSub?.args?.markdown).toBeDefined();
+    expect(listSub?.args?.["summary-only"]).toBeDefined();
+    expect((listSub?.args?.output as { alias?: string })?.alias).toBe("o");
+
+    const mdFull = formatGroupListMarkdown(groups);
+    expect(mdFull).toContain("## mcpman Groups Report");
+    expect(mdFull).toContain("| `db\\|ops` | 2 | `postgres`, `sqlite` |");
+    expect(mdFull).toContain("| `empty` | 0 | — |");
+
+    const mdSummary = formatGroupListMarkdown(groups, { summaryOnly: true });
+    expect(mdSummary).toContain("- **Total Groups:** `3`");
+    expect(mdSummary).toContain("- **Total Memberships:** `4`");
+    expect(mdSummary).not.toContain("| Group |");
+
+    const mdEmpty = formatGroupListMarkdown([]);
+    expect(mdEmpty).toContain("_No server groups defined._");
+
+    const tmpRoot = mkdtempSync(join(tmpdir(), "mcpman-group-"));
+    try {
+      const target = join(tmpRoot, "nested", "groups.md");
+      const written = writeGroupReportFile(target, mdFull.trimEnd());
       expect(readFileSync(written, "utf-8").endsWith("\n")).toBe(true);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
