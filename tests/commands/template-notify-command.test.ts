@@ -4,7 +4,14 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildNotifyListJson } from "../../src/commands/notify.js";
+import notifyCommand, {
+  buildNotifyListJson,
+  filterNotifyList,
+  formatNotifyListMarkdown,
+  parseNotifyExcludes,
+  summarizeNotifyList,
+  writeNotifyReportFile,
+} from "../../src/commands/notify.js";
 import templateCommand, {
   buildTemplateListJson,
   filterTemplateList,
@@ -13,12 +20,13 @@ import templateCommand, {
   summarizeTemplateList,
   writeTemplateReportFile,
 } from "../../src/commands/template.js";
+import * as notifyService from "../../src/core/notify-service.js";
 import * as templateService from "../../src/core/template-service.js";
 import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("template & notify JSON list builders (v2.21.0)", () => {
   it("builds structured JSON report for templates", () => {
-    expect(APP_VERSION).toBe("2.66.0");
+    expect(APP_VERSION).toBe("2.67.0");
     expect(buildTemplateListJson([])).toEqual({ count: 0, templates: [] });
     expect(
       buildTemplateListJson([
@@ -179,6 +187,87 @@ describe("template & notify JSON list builders (v2.21.0)", () => {
         uniqueServers: number;
       };
       expect(parsedSummary).toEqual({ total: 2, totalServers: 5, uniqueServers: 4 });
+      logSpy.mockRestore();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports --exclude, --markdown, --summary-only, -o/--output & conflict guard in notify list (v2.67.0)", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+
+    const hooks = [
+      { index: 0, event: "install" as const, type: "webhook" as const, target: "https://hooks.example.test/install" },
+      { index: 1, event: "health-fail" as const, type: "shell" as const, target: "notify-send fail" },
+      { index: 2, event: "update" as const, type: "webhook" as const, target: "https://slack.example.test/update" },
+    ];
+
+    expect(parseNotifyExcludes(" shell , UPDATE ")).toEqual(["shell", "update"]);
+    expect(filterNotifyList(hooks, "slack,1").map((h) => h.index)).toEqual([0]);
+    expect(summarizeNotifyList(hooks)).toEqual({
+      total: 3,
+      webhookCount: 2,
+      shellCount: 1,
+      eventCount: 3,
+      events: { install: 1, "health-fail": 1, update: 1 },
+    });
+
+    const mdSample = formatNotifyListMarkdown(hooks);
+    expect(mdSample).toContain("## mcpman Notification Hooks Report");
+    expect(mdSample).toContain("| `0` | `install` | `webhook` |");
+    expect(formatNotifyListMarkdown(hooks, { summaryOnly: true })).not.toContain("| Index |");
+
+    vi.spyOn(notifyService, "listHooks").mockReturnValue(hooks);
+    const listSub = notifyCommand.subCommands?.list as {
+      run: (ctx: { args: Record<string, unknown> }) => void;
+    };
+
+    const exitSpy = vi
+      .spyOn(process, "exit")
+      .mockImplementation((() => {
+        throw new Error("process.exit(1)");
+      }) as never);
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => listSub.run({ args: { json: true, markdown: true } })).toThrow("process.exit(1)");
+    errSpy.mockRestore();
+    exitSpy.mockRestore();
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcpman-notify-v267-"));
+    try {
+      const mdOut = path.join(tmpDir, "reports", "notify.md");
+      const jsonOut = path.join(tmpDir, "reports", "summary.json");
+      const writtenDirect = writeNotifyReportFile(
+        path.join(tmpDir, "direct.md"),
+        formatNotifyListMarkdown([hooks[0]]),
+      );
+      expect(fs.existsSync(writtenDirect)).toBe(true);
+
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      listSub.run({
+        args: { exclude: "shell", markdown: true, output: mdOut },
+      });
+      const mdText = fs.readFileSync(mdOut, "utf-8");
+      expect(mdText).toContain("| `0` | `install` |");
+      expect(mdText).toContain("| `2` | `update` |");
+      expect(mdText).not.toContain("health-fail");
+
+      listSub.run({
+        args: { exclude: "slack", "summary-only": true, output: jsonOut },
+      });
+      const parsedSummary = JSON.parse(fs.readFileSync(jsonOut, "utf-8")) as {
+        total: number;
+        webhookCount: number;
+        shellCount: number;
+      };
+      expect(parsedSummary).toEqual({
+        total: 2,
+        webhookCount: 1,
+        shellCount: 1,
+        eventCount: 2,
+        events: { install: 1, "health-fail": 1 },
+      });
       logSpy.mockRestore();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

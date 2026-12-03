@@ -192,7 +192,7 @@ describe("why and doctor command helpers", () => {
   });
 
   it("formatDoctorMarkdown, buildDoctorSummaryOnlyPayload, writeDoctorOutputFile, and doctorCommand support --markdown, -o/--output, and --summary-only", () => {
-    expect(APP_VERSION).toBe("2.66.0");
+    expect(APP_VERSION).toBe("2.67.0");
     expect(doctorCommand.args?.markdown?.type).toBe("boolean");
     expect(doctorCommand.args?.output?.alias).toBe("o");
     expect(doctorCommand.args?.["summary-only"]?.type).toBe("boolean");
