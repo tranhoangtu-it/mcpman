@@ -34,7 +34,14 @@ import pinCommand, {
   summarizePinList,
   writePinReportOutput,
 } from "../../src/commands/pin.js";
-import rollbackCommand, { buildSnapshotListJson } from "../../src/commands/rollback.js";
+import rollbackCommand, {
+  buildSnapshotListJson,
+  filterSnapshotList,
+  formatSnapshotListMarkdown,
+  parseRollbackExcludes,
+  summarizeSnapshotList,
+  writeRollbackReportFile,
+} from "../../src/commands/rollback.js";
 
 describe("pin and rollback command enhancements (v2.17.0)", () => {
   beforeEach(() => {
@@ -280,6 +287,118 @@ describe("pin and rollback command enhancements (v2.17.0)", () => {
 
       await pinCommand.run?.({
         args: { list: true, json: true, markdown: true, unpin: false, all: false, _: [] },
+      } as never);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(errors[0]).toContain("cannot be used together");
+    } finally {
+      logSpy.mockRestore();
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rollback command supports --exclude, --markdown, --summary-only, -o/--output & conflict guard (v2.62.0)", async () => {
+    expect([...parseRollbackExcludes(" 0 , , snap-a ")]).toEqual(["0", "snap-a"]);
+
+    const snapshots = [
+      {
+        index: 0,
+        filename: "2026-12-03T06-00-00Z.json",
+        createdAt: "2026-12-03T06:00:00Z",
+        sizeBytes: 3072,
+      },
+      {
+        index: 1,
+        filename: "2026-12-02T12-00-00Z.json",
+        createdAt: "2026-12-02T12:00:00Z",
+        sizeBytes: 1024,
+      },
+      {
+        index: 2,
+        filename: "2026-12-01T09-00-00Z-corrupt.json",
+        createdAt: "2026-12-01T09:00:00Z",
+        sizeBytes: 512,
+      },
+    ];
+
+    const filtered = filterSnapshotList(snapshots, "2,2026-12-02");
+    expect(filtered.map((s) => s.index)).toEqual([0]);
+
+    expect(summarizeSnapshotList(snapshots)).toEqual({
+      count: 3,
+      totalSizeBytes: 4608,
+      latestTimestamp: "2026-12-03T06:00:00Z",
+      oldestTimestamp: "2026-12-01T09:00:00Z",
+    });
+    expect(summarizeSnapshotList([])).toEqual({
+      count: 0,
+      totalSizeBytes: 0,
+      latestTimestamp: null,
+      oldestTimestamp: null,
+    });
+
+    const mdFull = formatSnapshotListMarkdown(snapshots);
+    expect(mdFull).toContain("# Lockfile Rollback Snapshots");
+    expect(mdFull).toContain("| `0` | `2026-12-03T06:00:00Z` | `2026-12-03T06-00-00Z.json` | 3KB |");
+    const mdSummary = formatSnapshotListMarkdown(snapshots, { summaryOnly: true });
+    expect(mdSummary).toContain("- **Snapshots:** 3 (5KB total, latest: 2026-12-03T06:00:00Z)");
+    expect(mdSummary).not.toContain("| Index |");
+    expect(formatSnapshotListMarkdown([])).toContain("_No rollback snapshots available._");
+
+    vi.mocked(listSnapshots).mockReturnValue(snapshots);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcpman-rollback-v262-"));
+    const outMd = path.join(tmpDir, "reports", "rollback.md");
+    const logs: string[] = [];
+    const errors: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((msg) => {
+      logs.push(String(msg));
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation((msg) => {
+      errors.push(String(msg));
+    });
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+
+    try {
+      await rollbackCommand.run?.({
+        args: {
+          list: true,
+          markdown: true,
+          exclude: "corrupt",
+          output: outMd,
+          yes: false,
+          json: false,
+          "summary-only": false,
+          _: [],
+        },
+      } as never);
+      expect(fs.existsSync(outMd)).toBe(true);
+      const written = fs.readFileSync(outMd, "utf8");
+      expect(written).toContain("2026-12-03T06-00-00Z.json");
+      expect(written).not.toContain("corrupt");
+      expect(logs[0]).toContain("Rollback report written to");
+
+      const rawPath = writeRollbackReportFile(path.join(tmpDir, "extra.txt"), "ok");
+      expect(fs.readFileSync(rawPath, "utf8")).toBe("ok\n");
+
+      await rollbackCommand.run?.({
+        args: {
+          list: true,
+          json: true,
+          "summary-only": true,
+          exclude: "2",
+          yes: false,
+          markdown: false,
+          _: [],
+        },
+      } as never);
+      const sumJson = JSON.parse(logs[1] ?? "{}") as { count: number; totalSizeBytes: number };
+      expect(sumJson.count).toBe(2);
+      expect(sumJson.totalSizeBytes).toBe(4096);
+
+      await rollbackCommand.run?.({
+        args: { list: true, json: true, markdown: true, yes: false, _: [] },
       } as never);
       expect(exitSpy).toHaveBeenCalledWith(1);
       expect(errors[0]).toContain("cannot be used together");

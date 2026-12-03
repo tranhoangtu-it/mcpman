@@ -18,7 +18,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("init & remove JSON builders (v2.28.0)", () => {
   it("builds InitReportJson cleanly without mutating caller arrays", () => {
-    expect(APP_VERSION).toBe("2.61.0");
+    expect(APP_VERSION).toBe("2.62.0");
     const clients = ["cursor", "claude-code"];
     const servers = ["filesystem", "github"];
     const report = buildInitReportJson({
