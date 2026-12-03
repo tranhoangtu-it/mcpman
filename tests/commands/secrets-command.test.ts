@@ -56,11 +56,15 @@ async function runSetCommand(server: string, keyvalue: string) {
   await setCmd.run({ args: { server, keyvalue } });
 }
 
-async function runListCommand(server?: string) {
+async function runListCommand(server?: string, extraArgs: Record<string, unknown> = {}) {
   const mod = await import("../../src/commands/secrets.js");
   const cmd = mod.default;
-  const listCmd = (cmd as unknown as { subCommands: { list: { run: (ctx: { args: Record<string, string | undefined> }) => Promise<void> } } }).subCommands.list;
-  await listCmd.run({ args: { server } });
+  const listCmd = (
+    cmd as unknown as {
+      subCommands: { list: { run: (ctx: { args: Record<string, unknown> }) => Promise<void> } };
+    }
+  ).subCommands.list;
+  await listCmd.run({ args: { server, ...extraArgs } });
 }
 
 async function runRemoveCommand(server: string, key: string) {
@@ -157,6 +161,43 @@ describe("secrets list", () => {
     expect(output).toContain("GITHUB_TOKEN");
     expect(output).toContain("WEBHOOK_SECRET");
     logSpy.mockRestore();
+  });
+
+  it("supports --exclude, --markdown, --summary-only, and conflict guard (v2.69.0)", async () => {
+    (listSecrets as ReturnType<typeof vi.fn>).mockReturnValue([
+      { server: "github-server", keys: ["GITHUB_TOKEN", "WEBHOOK_SECRET"] },
+      { server: "slack-staging", keys: ["SLACK_TOKEN"] },
+    ]);
+
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    await runListCommand(undefined, { exclude: "staging", markdown: true });
+    const mdOut = writeSpy.mock.calls.map((c) => String(c[0])).join("");
+    expect(mdOut).toContain("## mcpman Vault Secrets Report");
+    expect(mdOut).toContain("`github-server`");
+    expect(mdOut).not.toContain("slack-staging");
+    writeSpy.mockRestore();
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    await runListCommand(undefined, { "summary-only": true });
+    const summaryJson = JSON.parse(String(logSpy.mock.calls[0]?.[0] ?? "{}")) as {
+      serverCount: number;
+      count: number;
+      topServer: string | null;
+    };
+    expect(summaryJson.serverCount).toBe(2);
+    expect(summaryJson.count).toBe(3);
+    expect(summaryJson.topServer).toBe("github-server");
+    logSpy.mockRestore();
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("process.exit called");
+    });
+    await expect(runListCommand(undefined, { json: true, markdown: true })).rejects.toThrow(
+      "process.exit called",
+    );
+    exitSpy.mockRestore();
+    errSpy.mockRestore();
   });
 });
 

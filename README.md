@@ -124,7 +124,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `link` | Register a local MCP server directory with AI clients (`--client`, `--name`, `--json`) |
 | `create` | Scaffold a new MCP server project |
 | `publish` | Publish current package to the mcpman registry |
-| `secrets` | Manage encrypted secrets for MCP servers (`set`, `list [--json]`, `remove`) |
+| `secrets` | Manage encrypted secrets for MCP servers (`set`, `list [--exclude] [--json\|--markdown] [--summary-only] [-o]`, `remove`) |
 | `env` | Manage per-server environment variables (`set`, `get`, `list [--json]`, `del`, `clear`) |
 | `config` | Manage mcpman CLI configuration (`set`, `get`, `list [--json]`, `reset`) |
 | `profiles` | Manage named server configuration profiles (`create`, `switch`, `list`, `delete`, `--exclude`, `--json`, `--markdown`, `--summary-only`, `-o`) |

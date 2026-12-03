@@ -4,6 +4,8 @@
  * Manages encrypted secrets stored in the local vault (~/.mcpman/vault.enc).
  */
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { defineCommand } from "citty";
 import pc from "picocolors";
@@ -17,17 +19,127 @@ export interface SecretServerSummary {
   keyCount?: number;
 }
 
+export interface SecretsListJsonPayload {
+  server?: string;
+  count: number;
+  servers: Array<{ server: string; keyCount: number; keys: string[] }>;
+}
+
+export interface SecretsListSummaryStats {
+  server?: string;
+  serverCount: number;
+  count: number;
+  topServer: string | null;
+  topServerKeyCount: number;
+}
+
+function escapeSecretsMdCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
+/**
+ * Parses a comma-separated `--exclude` filter into trimmed lowercase tokens.
+ */
+export function parseSecretsExcludes(raw?: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  return raw
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Excludes vault entries where server name or any key name matches an exclude token.
+ */
+export function filterSecretsList(
+  payload: SecretsListJsonPayload,
+  rawExclude?: string,
+): SecretsListJsonPayload {
+  const excluded = parseSecretsExcludes(rawExclude);
+  if (excluded.length === 0) return payload;
+
+  const servers = payload.servers.filter((entry) => {
+    const srv = entry.server.toLowerCase();
+    if (excluded.some((tok) => srv.includes(tok))) return false;
+    return true;
+  });
+  const count = servers.reduce((sum, entry) => sum + entry.keyCount, 0);
+  return payload.server ? { server: payload.server, count, servers } : { count, servers };
+}
+
+/**
+ * Computes aggregate key counts across filtered vault servers.
+ */
+export function summarizeSecretsList(payload: SecretsListJsonPayload): SecretsListSummaryStats {
+  let topServer: string | null = null;
+  let topServerKeyCount = 0;
+  for (const entry of payload.servers) {
+    if (entry.keyCount > topServerKeyCount) {
+      topServer = entry.server;
+      topServerKeyCount = entry.keyCount;
+    }
+  }
+  return {
+    ...(payload.server ? { server: payload.server } : {}),
+    serverCount: payload.servers.length,
+    count: payload.count,
+    topServer,
+    topServerKeyCount,
+  };
+}
+
+/**
+ * Formats vault key names (never secret values) as GitHub-Flavored Markdown.
+ */
+export function formatSecretsListMarkdown(
+  payload: SecretsListJsonPayload,
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const stats = summarizeSecretsList(payload);
+  const lines: string[] = [
+    "## mcpman Vault Secrets Report",
+    "",
+    `- **Servers:** \`${stats.serverCount}\` | **Keys:** \`${stats.count}\`${stats.server ? ` | **Filter:** \`${escapeSecretsMdCell(stats.server)}\`` : ""}`,
+    "",
+  ];
+
+  if (options.summaryOnly) {
+    return `${lines.join("\n")}\n`;
+  }
+
+  if (payload.servers.length === 0) {
+    lines.push("_No encrypted secret keys matched your filter._", "");
+    return `${lines.join("\n")}\n`;
+  }
+
+  lines.push("| Server | Keys Count | Key Names |", "|---|---:|---|");
+  for (const entry of payload.servers) {
+    lines.push(
+      `| \`${escapeSecretsMdCell(entry.server)}\` | \`${entry.keyCount}\` | ${entry.keys.map((k) => `\`${escapeSecretsMdCell(k)}\``).join(", ")} |`,
+    );
+  }
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Writes a vault secrets key report to disk, creating missing parent directories.
+ */
+export function writeSecretsReportFile(filePath: string, content: string): string {
+  const resolved = resolve(filePath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const normalized = content.endsWith("\n") ? content : `${content}\n`;
+  writeFileSync(resolved, normalized, "utf-8");
+  return resolved;
+}
+
 /**
  * Build a deterministic JSON summary of stored vault key names (never values).
  */
 export function buildSecretsListJson(
   results: Array<{ server: string; keys: string[] }>,
   server?: string,
-): {
-  server?: string;
-  count: number;
-  servers: Array<{ server: string; keyCount: number; keys: string[] }>;
-} {
+): SecretsListJsonPayload {
   const sorted = [...results]
     .sort((a, b) => a.server.localeCompare(b.server))
     .map((entry) => {
@@ -123,24 +235,84 @@ const listCommand = defineCommand({
       description: "Output key names as JSON (values never decrypted)",
       default: false,
     },
+    exclude: {
+      type: "string",
+      description: "Comma-separated server names/substrings to exclude",
+    },
+    markdown: {
+      type: "boolean",
+      description: "Output key report as GitHub-Flavored Markdown",
+      default: false,
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output compact summary totals only",
+      default: false,
+    },
+    output: {
+      type: "string",
+      alias: "o",
+      description: "Write JSON or Markdown report to file path",
+    },
   },
   async run({ args }) {
+    const asJson = Boolean(args?.json);
+    const asMarkdown = Boolean(args?.markdown);
+    const summaryOnly = Boolean(args?.["summary-only"]);
+    const outputPath = typeof args?.output === "string" ? args.output : undefined;
+    const rawExclude = typeof args?.exclude === "string" ? args.exclude : undefined;
+
+    if (asJson && asMarkdown) {
+      console.error(`${pc.red("✗")} Cannot combine --json and --markdown output flags.`);
+      process.exit(1);
+    }
+
     const serverFilter = args.server || undefined;
     const results = listSecrets(serverFilter);
+    const payload = filterSecretsList(buildSecretsListJson(results, serverFilter), rawExclude);
 
-    if (args?.json) {
-      console.log(JSON.stringify(buildSecretsListJson(results, serverFilter), null, 2));
+    if (asMarkdown) {
+      const md = formatSecretsListMarkdown(payload, { summaryOnly });
+      if (outputPath) {
+        const written = writeSecretsReportFile(outputPath, md);
+        console.log(pc.dim(`  Vault secrets Markdown report written to ${written}`));
+      } else {
+        process.stdout.write(md);
+      }
       return;
     }
 
-    if (results.length === 0) {
+    if (asJson || summaryOnly) {
+      const serialized = JSON.stringify(
+        summaryOnly ? summarizeSecretsList(payload) : payload,
+        null,
+        2,
+      );
+      if (outputPath) {
+        const written = writeSecretsReportFile(outputPath, serialized);
+        if (!asJson) {
+          console.log(pc.dim(`  Vault secrets summary report written to ${written}`));
+          return;
+        }
+      }
+      console.log(serialized);
+      return;
+    }
+
+    if (outputPath) {
+      const written = writeSecretsReportFile(outputPath, formatSecretsListMarkdown(payload));
+      console.log(pc.dim(`  Vault secrets Markdown report written to ${written}`));
+      return;
+    }
+
+    if (payload.servers.length === 0) {
       const filter = args.server ? ` for ${pc.cyan(args.server)}` : "";
       console.log(pc.dim(`No secrets stored${filter}.`));
       return;
     }
 
     console.log("");
-    for (const { server, keys } of results) {
+    for (const { server, keys } of payload.servers) {
       console.log(pc.bold(pc.cyan(server)));
       for (const key of keys) {
         // Display key with masked placeholder (no decryption)
@@ -149,10 +321,9 @@ const listCommand = defineCommand({
       console.log("");
     }
 
-    const total = results.reduce((n, r) => n + r.keys.length, 0);
     console.log(
       pc.dim(
-        `  ${total} secret${total !== 1 ? "s" : ""} in ${results.length} server${results.length !== 1 ? "s" : ""}`,
+        `  ${payload.count} secret${payload.count !== 1 ? "s" : ""} in ${payload.servers.length} server${payload.servers.length !== 1 ? "s" : ""}`,
       ),
     );
   },
