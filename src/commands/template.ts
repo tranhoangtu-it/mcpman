@@ -4,6 +4,8 @@
  * Sub-actions: save, apply, list, delete
  */
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { defineCommand } from "citty";
 import pc from "picocolors";
 import {
@@ -75,9 +77,127 @@ export interface TemplateListEntry {
   servers: string[];
 }
 
-export function buildTemplateListJson(
-  templates: Array<{ name: string; description?: string; servers?: Array<{ name: string }> }>,
-): { count: number; templates: TemplateListEntry[] } {
+export interface TemplateListItemInput {
+  name: string;
+  description?: string;
+  servers?: Array<{ name: string }>;
+}
+
+export interface TemplateListSummaryStats {
+  total: number;
+  totalServers: number;
+  uniqueServers: number;
+}
+
+function escapeTemplateMdCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\r", "").replaceAll("\n", " ");
+}
+
+/**
+ * Parses a comma-separated `--exclude` string into normalized lowercase tokens.
+ */
+export function parseTemplateExcludes(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Filters templates by case-insensitive exact template name or member server substring exclusions.
+ */
+export function filterTemplateList<T extends TemplateListItemInput>(
+  templates: T[],
+  excludeRaw?: string,
+): T[] {
+  const excluded = parseTemplateExcludes(excludeRaw);
+  if (excluded.length === 0) return templates;
+  return templates.filter((t) => {
+    const nameLower = t.name.toLowerCase();
+    const serversLower = (t.servers ?? []).map((s) => s.name.toLowerCase());
+    return !excluded.some(
+      (token) => nameLower === token || serversLower.some((srv) => srv.includes(token)),
+    );
+  });
+}
+
+/**
+ * Summarizes template counts, total server assignments, and distinct servers.
+ */
+export function summarizeTemplateList(
+  templates: TemplateListItemInput[],
+): TemplateListSummaryStats {
+  let totalServers = 0;
+  const unique = new Set<string>();
+  for (const t of templates) {
+    const list = t.servers ?? [];
+    totalServers += list.length;
+    for (const s of list) {
+      const normalized = s.name.trim().toLowerCase();
+      if (normalized) unique.add(normalized);
+    }
+  }
+  return {
+    total: templates.length,
+    totalServers,
+    uniqueServers: unique.size,
+  };
+}
+
+/**
+ * Formats templates as a GitHub-Flavored Markdown report.
+ */
+export function formatTemplateListMarkdown(
+  templates: TemplateListItemInput[],
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const summary = summarizeTemplateList(templates);
+  const lines: string[] = [
+    "## mcpman Templates Report",
+    "",
+    `- **Total Templates:** \`${summary.total}\``,
+    `- **Total Server Assignments:** \`${summary.totalServers}\``,
+    `- **Unique Servers:** \`${summary.uniqueServers}\``,
+    "",
+  ];
+
+  if (options.summaryOnly) {
+    return `${lines.join("\n")}\n`;
+  }
+
+  if (templates.length === 0) {
+    lines.push("_No templates saved._", "");
+    return `${lines.join("\n")}\n`;
+  }
+
+  lines.push("| Template | Servers | Description | Members |", "|---|---:|---|---|");
+  for (const t of templates) {
+    const members = (t.servers ?? []).map((s) => s.name).sort();
+    const joined =
+      members.length > 0 ? members.map((s) => `\`${escapeTemplateMdCell(s)}\``).join(", ") : "—";
+    const desc = t.description ? escapeTemplateMdCell(t.description) : "—";
+    lines.push(`| \`${escapeTemplateMdCell(t.name)}\` | ${members.length} | ${desc} | ${joined} |`);
+  }
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Writes a template report payload to disk, creating missing parent directories.
+ */
+export function writeTemplateReportFile(filePath: string, content: string): string {
+  const resolved = resolve(filePath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const normalized = content.endsWith("\n") ? content : `${content}\n`;
+  writeFileSync(resolved, normalized, "utf-8");
+  return resolved;
+}
+
+export function buildTemplateListJson(templates: TemplateListItemInput[]): {
+  count: number;
+  templates: TemplateListEntry[];
+} {
   return {
     count: templates.length,
     templates: templates.map((t) => ({
@@ -92,30 +212,91 @@ export function buildTemplateListJson(
 const listCmd = defineCommand({
   meta: { name: "list", description: "List all saved templates" },
   args: {
+    exclude: {
+      type: "string",
+      description: "Comma-separated template names or server substrings to exclude",
+    },
     json: { type: "boolean", description: "Output as JSON", default: false },
+    markdown: {
+      type: "boolean",
+      description: "Output as GitHub-Flavored Markdown report",
+      default: false,
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only aggregate template and server counts",
+      default: false,
+    },
+    output: {
+      type: "string",
+      alias: "o",
+      description: "Write JSON, Markdown, or summary report to a file",
+    },
   },
   run({ args }) {
-    const names = listTemplates();
-    if (args.json) {
-      const loaded = names.map((name) => {
-        const tmpl = loadTemplate(name);
-        return tmpl ?? { name, description: "", servers: [] };
-      });
-      console.log(JSON.stringify(buildTemplateListJson(loaded), null, 2));
+    const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath =
+      typeof args.output === "string" ? args.output.trim() || undefined : undefined;
+
+    if (asJson && asMarkdown) {
+      console.error(`${pc.red("✗")} Cannot combine --json and --markdown.`);
+      process.exit(1);
+    }
+
+    const loaded = listTemplates().map((name) => {
+      const tmpl = loadTemplate(name);
+      return tmpl ?? { name, description: "", servers: [] };
+    });
+    const templates = filterTemplateList(loaded, args.exclude as string | undefined);
+
+    if (asMarkdown) {
+      const md = formatTemplateListMarkdown(templates, { summaryOnly });
+      if (outputPath) {
+        const written = writeTemplateReportFile(outputPath, md);
+        console.log(pc.dim(`  Template Markdown report written to ${written}`));
+      } else {
+        process.stdout.write(md);
+      }
       return;
     }
-    if (names.length === 0) {
+
+    if (asJson || summaryOnly) {
+      const payload = summaryOnly
+        ? summarizeTemplateList(templates)
+        : buildTemplateListJson(templates);
+      const jsonText = JSON.stringify(payload, null, 2);
+      if (outputPath) {
+        const written = writeTemplateReportFile(outputPath, jsonText);
+        if (!asJson) {
+          console.log(pc.dim(`  Template summary report written to ${written}`));
+          return;
+        }
+      }
+      console.log(jsonText);
+      return;
+    }
+
+    if (outputPath) {
+      const written = writeTemplateReportFile(outputPath, formatTemplateListMarkdown(templates));
+      console.log(pc.dim(`  Template Markdown report written to ${written}`));
+      return;
+    }
+
+    if (templates.length === 0) {
       console.log(pc.dim("\n  No templates saved. Use `mcpman template save <name>`.\n"));
       return;
     }
     console.log(pc.bold("\n  mcpman templates\n"));
     console.log(pc.dim(`  ${"─".repeat(50)}`));
-    for (const name of names) {
-      const tmpl = loadTemplate(name);
-      const count = tmpl?.servers.length ?? 0;
-      const desc = tmpl?.description ? pc.dim(`  — ${tmpl.description}`) : "";
+    for (const tmpl of templates) {
+      const count = tmpl.servers.length;
+      const desc = tmpl.description ? pc.dim(`  — ${tmpl.description}`) : "";
       console.log(
-        `  ${pc.cyan(pc.bold(name.padEnd(20)))}  ${pc.dim(`${count} server${count !== 1 ? "s" : ""}`)}${desc}`,
+        `  ${pc.cyan(pc.bold(tmpl.name.padEnd(20)))}  ${pc.dim(`${count} server${count !== 1 ? "s" : ""}`)}${desc}`,
       );
     }
     console.log(pc.dim(`  ${"─".repeat(50)}\n`));
