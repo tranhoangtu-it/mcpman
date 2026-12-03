@@ -4,6 +4,8 @@
  * Manages shared MCP configurations for teams via .mcpman/team.json (git-tracked).
  */
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { defineCommand } from "citty";
 import pc from "picocolors";
@@ -90,6 +92,147 @@ export function buildTeamListJson(config: TeamConfig | null): TeamListJson {
     members,
     servers,
   };
+}
+
+export interface TeamListSummaryStats {
+  initialized: boolean;
+  team: string | null;
+  memberCount: number;
+  serverCount: number;
+  roles: Record<string, number>;
+  transports: Record<string, number>;
+}
+
+function escapeTeamMdCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
+/**
+ * Parses a comma-separated `--exclude` string into trimmed lowercase filter tokens.
+ */
+export function parseTeamExcludes(raw?: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  return raw
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Excludes team members (by name or role) and servers (by name, target, or transport) matching comma-separated tokens.
+ */
+export function filterTeamList(summary: TeamListJson, rawExclude?: string): TeamListJson {
+  const excluded = parseTeamExcludes(rawExclude);
+  if (excluded.length === 0) return summary;
+
+  const members = summary.members.filter((m) => {
+    const name = m.name.toLowerCase();
+    const role = m.role.toLowerCase();
+    return !excluded.some((tok) => name.includes(tok) || role === tok);
+  });
+  const servers = summary.servers.filter((s) => {
+    const name = s.name.toLowerCase();
+    const target = s.target.toLowerCase();
+    const kind = (s.type ?? "stdio").toLowerCase();
+    return !excluded.some((tok) => name.includes(tok) || target.includes(tok) || kind === tok);
+  });
+
+  return {
+    ...summary,
+    memberCount: members.length,
+    serverCount: servers.length,
+    members,
+    servers,
+  };
+}
+
+/**
+ * Computes aggregate role and transport tallies for a shared team snapshot.
+ */
+export function summarizeTeamList(summary: TeamListJson): TeamListSummaryStats {
+  const roles: Record<string, number> = {};
+  for (const m of summary.members) {
+    roles[m.role] = (roles[m.role] ?? 0) + 1;
+  }
+  const transports: Record<string, number> = {};
+  for (const s of summary.servers) {
+    const kind = s.type ?? "stdio";
+    transports[kind] = (transports[kind] ?? 0) + 1;
+  }
+  return {
+    initialized: summary.initialized,
+    team: summary.team,
+    memberCount: summary.memberCount,
+    serverCount: summary.serverCount,
+    roles,
+    transports,
+  };
+}
+
+/**
+ * Formats a shared team configuration snapshot as GitHub-Flavored Markdown.
+ */
+export function formatTeamListMarkdown(
+  summary: TeamListJson,
+  options: { summaryOnly?: boolean } = {},
+): string {
+  const stats = summarizeTeamList(summary);
+  const roleParts = Object.entries(stats.roles)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([role, count]) => `${role}=${count}`)
+    .join(", ");
+  const transportParts = Object.entries(stats.transports)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([kind, count]) => `${kind}=${count}`)
+    .join(", ");
+
+  const lines: string[] = [
+    "## mcpman Team Configuration Report",
+    "",
+    `- **Initialized:** \`${stats.initialized}\`${stats.team ? ` | **Team:** \`${escapeTeamMdCell(stats.team)}\`` : ""}`,
+    `- **Members:** \`${stats.memberCount}\`${roleParts ? ` (${roleParts})` : ""} | **Servers:** \`${stats.serverCount}\`${transportParts ? ` (${transportParts})` : ""}`,
+    "",
+  ];
+
+  if (options.summaryOnly) {
+    return `${lines.join("\n")}\n`;
+  }
+
+  if (!summary.initialized) {
+    lines.push("_No team config found. Run `mcpman team init <name>` first._", "");
+    return `${lines.join("\n")}\n`;
+  }
+
+  if (summary.members.length > 0) {
+    lines.push("| Member | Role |", "|---|---|");
+    for (const m of summary.members) {
+      lines.push(`| \`${escapeTeamMdCell(m.name)}\` | \`${escapeTeamMdCell(m.role)}\` |`);
+    }
+    lines.push("");
+  }
+
+  if (summary.servers.length > 0) {
+    lines.push("| Server | Transport | Target |", "|---|---|---|");
+    for (const s of summary.servers) {
+      lines.push(
+        `| \`${escapeTeamMdCell(s.name)}\` | \`${escapeTeamMdCell(s.type ?? "stdio")}\` | \`${escapeTeamMdCell(s.target)}\` |`,
+      );
+    }
+    lines.push("");
+  }
+
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Writes a team report payload to disk, creating missing parent directories.
+ */
+export function writeTeamReportFile(filePath: string, content: string): string {
+  const resolved = resolve(filePath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const normalized = content.endsWith("\n") ? content : `${content}\n`;
+  writeFileSync(resolved, normalized, "utf-8");
+  return resolved;
 }
 
 // ── Sub-command: init ─────────────────────────────────────────────────────────
@@ -253,22 +396,83 @@ const auditCommand = defineCommand({
 
 // ── Sub-command: list ─────────────────────────────────────────────────────────
 
-const listCommand = defineCommand({
+export const listCommand = defineCommand({
   meta: { name: "list", description: "Show team info, members, and servers" },
   args: {
+    exclude: {
+      type: "string",
+      description: "Comma-separated member/server names, roles, targets, or transports to exclude",
+    },
     json: {
       type: "boolean",
       description: "Output as JSON",
       default: false,
     },
+    markdown: {
+      type: "boolean",
+      description: "Output as GitHub-Flavored Markdown report",
+      default: false,
+    },
+    "summary-only": {
+      type: "boolean",
+      description: "Output only aggregate role and transport tallies",
+      default: false,
+    },
+    output: {
+      type: "string",
+      alias: "o",
+      description: "Write JSON, Markdown, or summary report to a file",
+    },
   },
   run({ args }) {
+    const asJson = Boolean(args.json);
+    const asMarkdown = Boolean(args.markdown);
+    const summaryOnly = Boolean(
+      args["summary-only"] ?? (args as Record<string, unknown>).summaryOnly,
+    );
+    const outputPath =
+      typeof args.output === "string" ? args.output.trim() || undefined : undefined;
+
+    if (asJson && asMarkdown) {
+      console.error(`${pc.red("✗")} Cannot combine --json and --markdown.`);
+      process.exit(1);
+    }
+
     const config = readTeamConfig();
-    if (args.json) {
-      console.log(JSON.stringify(buildTeamListJson(config), null, 2));
+    const summary = filterTeamList(buildTeamListJson(config), args.exclude as string | undefined);
+
+    if (asMarkdown) {
+      const md = formatTeamListMarkdown(summary, { summaryOnly });
+      if (outputPath) {
+        const written = writeTeamReportFile(outputPath, md);
+        console.log(pc.dim(`  Team Markdown report written to ${written}`));
+      } else {
+        process.stdout.write(md);
+      }
       return;
     }
-    if (!config) {
+
+    if (asJson || summaryOnly) {
+      const payload = summaryOnly ? summarizeTeamList(summary) : summary;
+      const jsonText = JSON.stringify(payload, null, 2);
+      if (outputPath) {
+        const written = writeTeamReportFile(outputPath, jsonText);
+        if (!asJson) {
+          console.log(pc.dim(`  Team summary report written to ${written}`));
+          return;
+        }
+      }
+      console.log(jsonText);
+      return;
+    }
+
+    if (outputPath) {
+      const written = writeTeamReportFile(outputPath, formatTeamListMarkdown(summary));
+      console.log(pc.dim(`  Team Markdown report written to ${written}`));
+      return;
+    }
+
+    if (!summary.initialized || !config) {
       console.log(pc.yellow("No team config found. Run `mcpman team init <name>` first."));
       return;
     }
@@ -279,21 +483,19 @@ const listCommand = defineCommand({
     console.log(`  ${pc.dim("Updated:")} ${new Date(config.updatedAt).toLocaleDateString()}`);
     console.log("");
 
-    if (config.members.length) {
-      console.log(`  ${pc.bold("Members")} (${config.members.length})`);
-      for (const m of config.members) {
+    if (summary.members.length) {
+      console.log(`  ${pc.bold("Members")} (${summary.members.length})`);
+      for (const m of summary.members) {
         const roleColor = m.role === "admin" ? pc.red : m.role === "member" ? pc.green : pc.dim;
         console.log(`    ${pc.cyan(m.name.padEnd(20))} ${roleColor(m.role)}`);
       }
     }
 
-    const serverNames = Object.keys(config.servers);
-    if (serverNames.length) {
+    if (summary.servers.length) {
       console.log("");
-      console.log(`  ${pc.bold("Servers")} (${serverNames.length})`);
-      for (const [name, entry] of Object.entries(config.servers)) {
-        const detail = entry.url ?? entry.command ?? "";
-        console.log(`    ${pc.cyan(name.padEnd(20))} ${pc.dim(detail)}`);
+      console.log(`  ${pc.bold("Servers")} (${summary.servers.length})`);
+      for (const entry of summary.servers) {
+        console.log(`    ${pc.cyan(entry.name.padEnd(20))} ${pc.dim(entry.target)}`);
       }
     }
 

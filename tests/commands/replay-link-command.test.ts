@@ -12,7 +12,7 @@ import { APP_VERSION } from "../../src/utils/constants.js";
 
 describe("replay & link JSON builders (v2.27.0)", () => {
   it("handles empty history and falls back cleanly on invalid or zero limit", () => {
-    expect(APP_VERSION).toBe("2.67.0");
+    expect(APP_VERSION).toBe("2.68.0");
     expect(buildReplayListJson([])).toEqual({
       count: 0,
       limit: 20,
