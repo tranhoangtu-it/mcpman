@@ -162,6 +162,90 @@ describe("profiles command — list", () => {
 
     logSpy.mockRestore();
   });
+
+  it("supports --exclude, --markdown, --summary-only, -o/--output & conflict guard (v2.65.0)", async () => {
+    const {
+      parseProfileExcludes,
+      filterProfileList,
+      summarizeProfileList,
+      formatProfileListMarkdown,
+    } = await import("../../src/commands/profiles.js");
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+
+    const pDev = makeProfile("dev", 2);
+    const pStaging = makeProfile("staging", 3);
+    pStaging.servers.postgres = { ...Object.values(pStaging.servers)[0] };
+    const pProd = makeProfile("prod", 1);
+
+    expect(parseProfileExcludes("dev, postgres")).toEqual(["dev", "postgres"]);
+    const filtered = filterProfileList([pDev, pStaging, pProd], "dev,postgres");
+    expect(filtered.map((p) => p.name)).toEqual(["prod"]);
+
+    const summary = summarizeProfileList([pDev, pStaging]);
+    expect(summary.total).toBe(2);
+    expect(summary.totalServers).toBe(6);
+    expect(summary.uniqueServers).toBe(4);
+
+    const md = formatProfileListMarkdown([pDev]);
+    expect(md).toContain("## mcpman Profiles Report");
+    expect(md).toContain("| `dev` | 2 |");
+    const mdSummary = formatProfileListMarkdown([pDev], { summaryOnly: true });
+    expect(mdSummary).toContain("**Total Profiles:** `1`");
+    expect(mdSummary).not.toContain("| Profile |");
+
+    (listProfiles as ReturnType<typeof vi.fn>).mockReturnValue([pDev, pStaging, pProd]);
+    const mod = await import("../../src/commands/profiles.js");
+    const cmd = mod.default as unknown as {
+      run: (ctx: { args: Record<string, unknown> }) => Promise<void>;
+    };
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(
+      cmd.run({ args: { action: "list", json: true, markdown: true } }),
+    ).rejects.toThrow("process.exit(1)");
+    errSpy.mockRestore();
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcpman-profiles-v265-"));
+    try {
+      const mdOut = path.join(tmpDir, "reports", "profiles.md");
+      const jsonOut = path.join(tmpDir, "reports", "summary.json");
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      await cmd.run({
+        args: {
+          action: "list",
+          exclude: "postgres",
+          markdown: true,
+          output: mdOut,
+        },
+      });
+      const mdText = fs.readFileSync(mdOut, "utf-8");
+      expect(mdText).toContain("| `dev` |");
+      expect(mdText).toContain("| `prod` |");
+      expect(mdText).not.toContain("| `staging` |");
+
+      await cmd.run({
+        args: {
+          action: "list",
+          exclude: "prod",
+          "summary-only": true,
+          output: jsonOut,
+        },
+      });
+      const parsedSummary = JSON.parse(fs.readFileSync(jsonOut, "utf-8")) as {
+        total: number;
+        totalServers: number;
+        uniqueServers: number;
+      };
+      expect(parsedSummary).toEqual({ total: 2, totalServers: 6, uniqueServers: 4 });
+
+      logSpy.mockRestore();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 // ── switch ─────────────────────────────────────────────────────────────────────

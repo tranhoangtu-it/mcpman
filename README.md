@@ -127,7 +127,7 @@ Run `mcpman <command> --help` for flags. Descriptions below are the CLI's own (`
 | `secrets` | Manage encrypted secrets for MCP servers (`set`, `list [--json]`, `remove`) |
 | `env` | Manage per-server environment variables (`set`, `get`, `list [--json]`, `del`, `clear`) |
 | `config` | Manage mcpman CLI configuration (`set`, `get`, `list [--json]`, `reset`) |
-| `profiles` | Manage named server configuration profiles (`create`, `switch`, `list [--json]`, `delete`) |
+| `profiles` | Manage named server configuration profiles (`create`, `switch`, `list`, `delete`, `--exclude`, `--json`, `--markdown`, `--summary-only`, `-o`) |
 | `group` | Manage named server groups (`add`, `rm`, `list`, `delete`, `install`, `run`, `--exclude`, `--json`, `--markdown`, `--summary-only`, `-o`) |
 | `template` | Manage install templates (`save`, `apply`, `list`, `delete`, `--json`) |
 | `alias` | Manage command aliases (`add`, `remove`, `list`, `--exclude`, `--json`, `--markdown`, `--summary-only`, `-o`) |
